@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.14';
+addon.version   = '2.15';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -417,6 +417,31 @@ local function GetMapTable()
 end
 
 -- The game's maps for one zone, sorted by floor id: { floor, west, east, south, north }.
+-- Which map picture each of the game's floors shows, where the order of the floor ids
+-- doesn't follow the pictures. Found by matching the remapster map DATs (read only)
+-- against the wiki pictures. Some zones have two floor ids that show the same picture.
+local fixed_floor_pic_hash = {
+    [140] = { [1] = 1, [15] = 2 },
+    [142] = { [1] = 1, [2] = 2 },
+    [143] = { [1] = 1, [2] = 2, [3] = 3 },
+    [145] = { [1] = 1, [15] = 2 },
+    [147] = { [1] = 1, [15] = 2 },
+    [151] = { [1] = 1, [2] = 2, [3] = 3, [4] = 4, [5] = 5, [6] = 6, [15] = 7 },
+    [157] = { [4] = 1, [5] = 2, [6] = 3, [7] = 4, [8] = 5, [9] = 6 },
+    [158] = { [1] = 1, [2] = 2, [3] = 3 },
+    [161] = { [2] = 2, [15] = 3 },
+    [162] = { [1] = 1, [2] = 2, [3] = 3, [4] = 4 },
+    [167] = { [15] = 1, [16] = 2, [17] = 3 },
+    [184] = { [1] = 1, [2] = 2, [3] = 3, [15] = 4 },
+    [192] = { [1] = 1, [2] = 2, [3] = 3, [4] = 4 },
+    [195] = { [14] = 2, [15] = 1, [16] = 2, [17] = 3 },              -- The Eldieme Necropolis
+    [196] = { [1] = 1, [14] = 2, [15] = 2, [16] = 3, [17] = 4 },     -- Gusgen Mines
+    [197] = { [14] = 3, [15] = 1, [16] = 2, [17] = 3 },              -- Crawler's Nest
+    [198] = { [14] = 2, [15] = 1, [16] = 2 },                        -- Maze of Shakhrami
+    [200] = { [1] = 1, [2] = 2, [3] = 3, [14] = 3, [16] = 4 },       -- Garlaige Citadel
+    [238] = { [1] = 1 },
+};
+
 local function GetGameZoneMaps(zone_int)
     local table_int = GetMapTable();
     local maps_arr  = { };
@@ -468,11 +493,22 @@ local function GetCalibration(zone_str)
     local maps_arr  = GetGameZoneMaps(tonumber(zone_str));
     local used_hash = { };
 
+    -- Floors we know the picture of.
+    local fixed_hash = fixed_floor_pic_hash[tonumber(zone_str)] or { };
+    for i, map_hash in ipairs(maps_arr) do
+        local pic_int = fixed_hash[map_hash.floor];
+        if (pic_int ~= nil and pic_int <= count_int) then
+            used_hash[i] = true;
+            calib_hash.floor_pic[map_hash.floor] = pic_int;
+            calib_hash.pics[pic_int] = calib_hash.pics[pic_int] or map_hash.edges;
+        end
+    end
+
     -- Pictures with wiki edges: find the game floor with about the same edges and use the
     -- game's exact edges. The wiki's are only used when the game's table can't be read.
     for n = 1, count_int do
         local edges_arr = map_bounds_hash[count_int == 1 and zone_str or ('%s_%d'):fmt(zone_str, n)];
-        if (edges_arr ~= nil) then
+        if (edges_arr ~= nil and calib_hash.pics[n] == nil) then
             calib_hash.pics[n] = edges_arr;
             for i, map_hash in ipairs(maps_arr) do
                 if (not used_hash[i] and EdgesMatch(map_hash.edges, edges_arr)) then
