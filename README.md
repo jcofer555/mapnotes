@@ -36,7 +36,10 @@ In the map window:
 | Zone dropdown | Switch to any zone that has a map or notes. Type in the search box to filter the list |
 | Notes dropdown | Jump to a note. It switches to the note's floor, highlights it and shows its text |
 | Arrow buttons | Flip between floors in zones with more than one map |
-| Drag the window's edge or corner | Resize the map. The size is saved |
+| Drag the window's edge or corner | Resize the window. The map keeps its size, and the window's size is saved |
+| **Map size** slider | Set how big the map is, from 25% to 400% (100% is 512 pixels). When the map is bigger than the window, scroll to see the rest |
+| **Fit to window** | Set the map size once so it fits the window as it is now |
+| **100%** | Put the map back to its normal size |
 | **Escape**, or **B** on an Xbox controller | Close the note editor, then the map window |
 
 Pins are red when the note is hidden, blue when it's shown, and gold for a few seconds after you pick a note.

@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.1';
+addon.version   = '2.2';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -19,7 +19,11 @@ local max_text_int      = 512;
 local panel_flags_int   = bit.bor(ImGuiWindowFlags_AlwaysAutoResize, ImGuiWindowFlags_NoSavedSettings);
 local viewer_flags_int  = bit.bor(ImGuiWindowFlags_NoSavedSettings, ImGuiWindowFlags_NoScrollbar, ImGuiWindowFlags_NoScrollWithMouse);
 -- NoMove on the map area so dragging on it never drags the whole window.
-local canvas_flags_int  = bit.bor(ImGuiWindowFlags_NoScrollbar, ImGuiWindowFlags_NoScrollWithMouse, ImGuiWindowFlags_NoMove);
+-- The map area scrolls when the map is bigger than the window.
+local canvas_flags_int  = bit.bor(ImGuiWindowFlags_HorizontalScrollbar, ImGuiWindowFlags_NoMove);
+local map_size_default  = 512;      -- map size in pixels at 100%
+local map_zoom_min      = 25;       -- percent
+local map_zoom_max      = 400;
 local viewer_width_int  = 560;      -- starting width of the map window
 local pin_size_int      = 12;       -- pin diameter in pixels
 local highlight_secs    = 4;        -- how long a picked note stays highlighted
@@ -44,6 +48,7 @@ local default_settings_hash = T{
     -- mx/my are 0-1 across the map picture; floor is which map of the zone it is on.
     zones       = T{ },
     auto_open   = true,     -- open this map whenever the game's map opens
+    map_zoom    = 100,      -- map size in percent of 512 pixels; resizing the window doesn't change it
     viewer_w    = nil,      -- map window size, remembered after you resize it
     viewer_h    = nil,
 };
@@ -623,14 +628,38 @@ local function DrawViewer()
             imgui.TextDisabled(('No map picture. Put one at maps\\%s.jpg in the addon folder.'):fmt(zone_str));
         end
 
-        -- The map is square and fills as much of the window as it can.
+        -- Map size is set here, not by the window size. A bigger map than the window scrolls.
+        local zoom_arr = { Clamp(config_hash.map_zoom or 100, map_zoom_min, map_zoom_max) };
+        imgui.PushItemWidth(200);
+        if (imgui.SliderInt('Map size##mapnotes_zoom', zoom_arr, map_zoom_min, map_zoom_max, '%d%%')) then
+            config_hash.map_zoom = zoom_arr[1];
+            state_hash.dirty_bool = true;
+        end
+        imgui.PopItemWidth();
+        imgui.SameLine();
+        local fit_bool = imgui.Button('Fit to window');
+        imgui.SameLine();
+        if (imgui.Button('100%')) then
+            config_hash.map_zoom = 100;
+            state_hash.dirty_bool = true;
+        end
+
+        -- "Fit to window" sizes the map once to the space it has; it doesn't follow later resizes.
         local avail_w, avail_h = GetPair(imgui.GetContentRegionAvail());
-        local side_num = math.floor(math.max(math.min(avail_w or viewer_width_int, avail_h or viewer_width_int), 100));
+        if (fit_bool) then
+            local fit_num = math.min(avail_w or viewer_width_int, avail_h or viewer_width_int) - 4;
+            config_hash.map_zoom = Clamp(math.floor(fit_num / map_size_default * 100), map_zoom_min, map_zoom_max);
+            state_hash.dirty_bool = true;
+        end
+        local side_num = math.floor(map_size_default * (config_hash.map_zoom or 100) / 100);
 
         -- Newer ImGui takes child flags here; older builds take a border bool.
         local border_arg = ImGuiChildFlags_Borders or ImGuiChildFlags_Border or true;
-        if (imgui.BeginChild('##mapnotes_canvas', { side_num, side_num }, border_arg, canvas_flags_int)) then
+        if (imgui.BeginChild('##mapnotes_canvas', { 0, 0 }, border_arg, canvas_flags_int)) then
             local origin_x, origin_y = GetPair(imgui.GetCursorScreenPos());
+
+            -- Reserve the map's full size so the area can scroll to all of it.
+            imgui.Dummy({ side_num, side_num });
 
             if (tex_hash ~= nil) then
                 imgui.SetCursorScreenPos({ origin_x, origin_y });
