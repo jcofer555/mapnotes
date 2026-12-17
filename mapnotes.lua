@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.3';
+addon.version   = '2.4';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -50,6 +50,7 @@ local default_settings_hash = T{
     auto_open   = true,     -- open this map whenever the game's map opens
     map_zoom    = 100,      -- map size in percent of 512 pixels; resizing the window doesn't change it
     on_top      = true,     -- keep the map window (and note editor) above other windows
+    hide_huds   = true,     -- hide XIUI and other text overlays while the map window is open
     viewer_w    = nil,      -- map window size, remembered after you resize it
     viewer_h    = nil,
 };
@@ -68,6 +69,7 @@ local state_hash = {
     map_was_open_bool   = false,
     highlight_hash      = nil,      -- { zone_str, id_str, until_num } note to flash
     drag_key_str        = nil,      -- pin being dragged
+    hid_fonts_bool      = false,    -- we hid Ashita's font manager and must show it again
     map_files_hash      = { },      -- map_files_hash[zone_str] = { path, ... } per floor
     textures_hash       = { },      -- textures_hash[path_str] = { ptr, id, w, h } or false
     map_zones_arr       = nil,      -- zone ids that have a map picture (found once)
@@ -146,6 +148,45 @@ local function KeepOnTop()
     if (imgui.IsMouseDown(0) or imgui.IsMouseDown(1)) then return; end
     if (imgui.IsAnyItemActive ~= nil and imgui.IsAnyItemActive()) then return; end
     imgui.SetNextWindowFocus();
+end
+
+-- XIUI (and HXUI) draw on ImGui's foreground layer, which paints over every window,
+-- so no window can be raised above them. They do hide themselves while Ashita's font
+-- manager is hidden (the same switch the autohide addon uses), so hide it while the
+-- map window is open and show it again afterwards. Other addons' text hides too.
+local function SetFontsVisible(visible_bool)
+    pcall(function ()
+        local font_mgr = AshitaCore:GetFontManager();
+        if (font_mgr.SetVisible ~= nil) then
+            font_mgr:SetVisible(visible_bool);
+        elseif (font_mgr.SetHideObjects ~= nil) then
+            font_mgr:SetHideObjects(not visible_bool);
+        end
+    end);
+end
+
+local function FontsVisible()
+    local ok_bool, visible_bool = pcall(function ()
+        local font_mgr = AshitaCore:GetFontManager();
+        if (font_mgr.GetVisible ~= nil) then return font_mgr:GetVisible(); end
+        if (font_mgr.GetHideObjects ~= nil) then return not font_mgr:GetHideObjects(); end
+        return true;
+    end);
+    return (not ok_bool) or visible_bool ~= false;
+end
+
+local function UpdateHudHiding()
+    local want_bool = config_hash.hide_huds and state_hash.viewer_open_bool[1];
+    if (want_bool and not state_hash.hid_fonts_bool) then
+        -- Only take over if it's showing now, so we never undo another addon's hiding.
+        if (FontsVisible()) then
+            SetFontsVisible(false);
+            state_hash.hid_fonts_bool = true;
+        end
+    elseif (not want_bool and state_hash.hid_fonts_bool) then
+        SetFontsVisible(true);
+        state_hash.hid_fonts_bool = false;
+    end
 end
 
 -- Game window size; only used to convert notes saved by version 1.x.
@@ -807,6 +848,12 @@ local function DrawManager()
             Save();
         end
 
+        local huds_arr = { config_hash.hide_huds };
+        if (imgui.Checkbox('Hide XIUI and other overlays while the map is open', huds_arr)) then
+            config_hash.hide_huds = huds_arr[1];
+            Save();
+        end
+
         local auto_arr = { config_hash.auto_open };
         if (imgui.Checkbox('Use this map instead of the game map', auto_arr)) then
             config_hash.auto_open = auto_arr[1];
@@ -1011,12 +1058,14 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     DrawManager();
     DrawViewer();
     DrawEditor();
+    UpdateHudHiding();
 
     -- Write to disk once the mouse is released, not on every frame of a drag.
     if (state_hash.dirty_bool and not imgui.IsMouseDown(0)) then Save(); end
 end);
 
 ashita.events.register('unload', 'mapnotes_unload_cb', function ()
+    if (state_hash.hid_fonts_bool) then SetFontsVisible(true); end
     ReleaseTextures();
     Save();
 end);

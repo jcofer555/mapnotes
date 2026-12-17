@@ -51,6 +51,7 @@ Type `/mn` to open the manager. In it you can:
 - Add a note in your current zone, or open the map.
 - Turn **Use this map instead of the game map** on or off.
 - Turn **Keep the map window on top of other windows** on or off. It's on by default, and it keeps the map window and the note editor in front of other addons' windows.
+- Turn **Hide XIUI and other overlays while the map is open** on or off. It's on by default. XIUI and some other addons draw on a layer above every window, so no window can cover them. While the map is open, this setting hides Ashita's text overlays, and XIUI hides itself the same way it does for the game map. They come back when the map closes.
 - Set the default text size for notes.
 - Pick a zone and see its notes in a list. Tick a note's checkbox to show it on the map, so you can show just some of them. Click a note's text to find it on the map, or use **Edit** and **Delete**.
 
@@ -99,4 +100,5 @@ Notes saved by version 1.x, which sat on top of the game's map, are moved onto t
 ## Limits
 
 - An addon can't stop the game's own map from opening through the main menu or the game's map key. Typing `/map` and an Ashita `/bind` both open this map instead.
+- XIUI draws above every ImGui window. The map can only beat it by hiding it while the map is open (see the manager setting above).
 - mapnotes can't tell which floor you're standing on, so the map opens on floor 1 unless you picked a note.
