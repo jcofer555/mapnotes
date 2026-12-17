@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.9';
+addon.version   = '2.10';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -164,10 +164,18 @@ end
 
 -- Keeps our window in front of every other ImGui window, other addons' too.
 -- It waits while you're clicking or typing anywhere so it never steals a text box or a drag.
+-- Wraps BeginCombo results so we know when one of our dropdowns is open.
+local function ComboOpened(open_bool)
+    if (open_bool) then state_hash.combo_open_bool = true; end
+    return open_bool;
+end
+
 local function KeepOnTop()
     if (not config_hash.on_top) then return; end
     if (imgui.IsMouseDown(0) or imgui.IsMouseDown(1)) then return; end
     if (imgui.IsAnyItemActive ~= nil and imgui.IsAnyItemActive()) then return; end
+    -- Taking focus closes any open dropdown, so leave focus alone while one is open.
+    if (state_hash.combo_was_open_bool) then return; end
     imgui.SetNextWindowFocus();
 end
 
@@ -1097,7 +1105,7 @@ end
 local function DrawViewerZonePicker(zone_str)
     local picked_str = nil;
     imgui.PushItemWidth(230);
-    if (imgui.BeginCombo('##mapnotes_viewer_zone', GetZoneName(zone_str))) then
+    if (ComboOpened(imgui.BeginCombo('##mapnotes_viewer_zone', GetZoneName(zone_str)))) then
         imgui.InputText('Search##mapnotes_zone_filter', state_hash.zone_filter_arr, 64);
         local filter_str = (state_hash.zone_filter_arr[1] or ''):lower();
 
@@ -1146,7 +1154,7 @@ local function DrawViewerNotePicker(zone_str, floors_int)
 
     local picked_str = nil;
     imgui.PushItemWidth(230);
-    if (imgui.BeginCombo('##mapnotes_viewer_notes', ('Notes (%d)'):fmt(#ids_arr))) then
+    if (ComboOpened(imgui.BeginCombo('##mapnotes_viewer_notes', ('Notes (%d)'):fmt(#ids_arr)))) then
         for _, id_str in ipairs(ids_arr) do
             local note_hash = notes_hash[id_str];
             local text_str = (note_hash.text:gsub('%s+', ' '):sub(1, 40));
@@ -1611,7 +1619,7 @@ local function DrawZonePicker()
     local zone_str    = state_hash.view_zone_str or current_str;
     local preview_str = zone_str ~= nil and GetZoneName(zone_str) or 'Select a zone';
 
-    if (imgui.BeginCombo('Zone##mapnotes_zone', preview_str)) then
+    if (ComboOpened(imgui.BeginCombo('Zone##mapnotes_zone', preview_str))) then
         -- The current zone is always offered first, even with no notes.
         if (current_str ~= nil) then
             local label_str = ('%s (current)##zone_current'):fmt(GetZoneName(current_str));
@@ -1933,6 +1941,8 @@ ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
 end);
 
 ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
+    state_hash.combo_was_open_bool = state_hash.combo_open_bool;
+    state_hash.combo_open_bool = false;
     FollowGameMap();
     DrawManager();
     PlacePendingNotes(GetZone());
