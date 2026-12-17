@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.13';
+addon.version   = '2.14';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -1323,6 +1323,8 @@ local function DrawViewer()
     end
 
     local edit_str      = nil;     -- note to open in the editor after drawing
+    local menu_str      = nil;     -- note whose right-click menu opens this frame
+    local remove_str    = nil;     -- note to remove after drawing
     local new_zone_str  = nil;     -- zone picked from the dropdown
     local picked_id_str = nil;     -- note picked from the dropdown
     local add_hash  = nil;     -- { mx, my } for a note added by double-click
@@ -1553,11 +1555,33 @@ local function DrawViewer()
                 end
 
                 if (imgui.IsItemHovered()) then
-                    if (imgui.IsMouseClicked(1)) then edit_str = id_str; end
+                    if (imgui.IsMouseClicked(1)) then menu_str = id_str; end
                     if (state_hash.drag_key_str == nil and not note_hash.shown) then
                         imgui.SetTooltip(note_hash.text ~= '' and note_hash.text or '(empty)');
                     end
                 end
+            end
+
+            -- Right-click menu on a pin: edit, show or hide, or remove the note.
+            if (menu_str ~= nil) then
+                state_hash.menu_id_str = menu_str;
+                imgui.OpenPopup('##mapnotes_pin_menu');
+            end
+            if (ComboOpened(imgui.BeginPopup('##mapnotes_pin_menu'))) then
+                local menu_note_hash = notes_hash[state_hash.menu_id_str or ''];
+                if (menu_note_hash == nil) then
+                    imgui.CloseCurrentPopup();
+                else
+                    imgui.TextDisabled(((menu_note_hash.text or ''):gsub('%s+', ' '):sub(1, 40)));
+                    imgui.Separator();
+                    if (imgui.Selectable('Edit note##mapnotes_menu_edit')) then edit_str = state_hash.menu_id_str; end
+                    if (imgui.Selectable((menu_note_hash.shown and 'Hide text' or 'Show text') .. '##mapnotes_menu_show')) then
+                        menu_note_hash.shown = not menu_note_hash.shown;
+                        state_hash.dirty_bool = true;
+                    end
+                    if (imgui.Selectable('Remove note##mapnotes_menu_remove')) then remove_str = state_hash.menu_id_str; end
+                end
+                imgui.EndPopup();
             end
 
             -- You and your party, over the map but under nothing clickable.
@@ -1592,6 +1616,7 @@ local function DrawViewer()
         end
     end
     if (edit_str ~= nil) then OpenEditor(zone_str, edit_str); end
+    if (remove_str ~= nil) then DeleteNote(zone_str, remove_str); end
     if (add_hash ~= nil) then AddNote(nil, zone_str, state_hash.viewer_floor_int, add_hash.mx, add_hash.my); end
 end
 
@@ -1607,9 +1632,12 @@ local search_max_int = 300;
 
 local function DrawSearchWindow()
     if (not state_hash.search_open_bool[1]) then return; end
-    local open_hash = nil;      -- { zone_str, id_str } to show after drawing
+    local open_hash   = nil;    -- { zone_str, id_str } to show after drawing
+    local edit_hash   = nil;    -- result to open in the editor after drawing
+    local remove_hash = nil;    -- result to remove after drawing
+    local add_zone_str = nil;   -- zone to add a new note to after drawing
 
-    imgui.SetNextWindowSize({ 520, 420 }, ImGuiCond_FirstUseEver);
+    imgui.SetNextWindowSize({ 560, 420 }, ImGuiCond_FirstUseEver);
     KeepOnTop();
     if (imgui.Begin('Search Notes##mapnotes_search', state_hash.search_open_bool, ImGuiWindowFlags_NoSavedSettings)) then
         -- Kind of marker.
@@ -1626,6 +1654,11 @@ local function DrawSearchWindow()
         imgui.SameLine();
         local here_zone_str = state_hash.viewer_open_bool[1] and state_hash.viewer_zone_str or GetZone();
         imgui.Checkbox(('Only %s##mapnotes_search_here'):fmt(here_zone_str and GetZoneName(here_zone_str) or 'this zone'), state_hash.search_here_bool);
+        if (here_zone_str ~= nil) then
+            imgui.SameLine();
+            if (imgui.Button('Add note##mapnotes_search_add')) then add_zone_str = here_zone_str; end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip(('Add a note in %s and open it in the editor'):fmt(GetZoneName(here_zone_str))); end
+        end
 
         local query_str = (state_hash.search_text_arr[1] or ''):lower();
         local kind_str  = state_hash.search_kind_str;
@@ -1650,7 +1683,7 @@ local function DrawSearchWindow()
             return tonumber(a.id_str) < tonumber(b.id_str);
         end);
 
-        imgui.TextDisabled(('%d found%s. Click one to see it on its map.'):fmt(#results_arr,
+        imgui.TextDisabled(('%d found%s. Click one to see it on its map, or Edit / Remove it.'):fmt(#results_arr,
             #results_arr > search_max_int and (', showing the first ' .. search_max_int) or ''));
         imgui.Separator();
         local border_arg = ImGuiChildFlags_Borders or ImGuiChildFlags_Border or false;
@@ -1658,7 +1691,18 @@ local function DrawSearchWindow()
             for i, item_hash in ipairs(results_arr) do
                 if (i > search_max_int) then break; end
                 local note_hash = item_hash.note;
+                local key_str   = item_hash.zone_str .. ':' .. item_hash.id_str;
                 local color_arr = guide_color_hash[note_hash.guide or ''] or pin_color_arr;
+                if (imgui.SmallButton('Edit##mapnotes_se_' .. key_str)) then edit_hash = item_hash; end
+                imgui.SameLine();
+                -- Remove asks once more so a stray click doesn't lose a note.
+                if (state_hash.search_confirm_str == key_str) then
+                    if (imgui.SmallButton('Sure?##mapnotes_sx_' .. key_str)) then remove_hash = item_hash; end
+                    if (imgui.IsItemHovered()) then imgui.SetTooltip('Click again to remove this note'); end
+                elseif (imgui.SmallButton('Remove##mapnotes_sr_' .. key_str)) then
+                    state_hash.search_confirm_str = key_str;
+                end
+                imgui.SameLine();
                 imgui.TextColored(color_arr, 'o');
                 imgui.SameLine();
                 local text_str = (note_hash.text or ''):gsub('%s+', ' '):sub(1, 70);
@@ -1673,6 +1717,16 @@ local function DrawSearchWindow()
     end
     imgui.End();
 
+    if (add_zone_str ~= nil) then AddNote(nil, add_zone_str); end
+    if (edit_hash ~= nil) then
+        ShowZoneMap(edit_hash.zone_str, edit_hash.id_str);
+        OpenEditor(edit_hash.zone_str, edit_hash.id_str);
+    end
+    if (remove_hash ~= nil) then
+        DeleteNote(remove_hash.zone_str, remove_hash.id_str);
+        state_hash.search_confirm_str = nil;
+        Log(('Removed a note in %s.'):fmt(remove_hash.zone_name));
+    end
     if (open_hash ~= nil) then
         local note_hash = open_hash.note;
         -- Make sure its set is visible and open the note so it's easy to spot.

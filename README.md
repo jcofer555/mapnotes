@@ -32,7 +32,8 @@ In the map window:
 | Click a pin | Show or hide that note's text |
 | Hover a pin | Show the note's text as a tooltip |
 | Drag a pin | Move the note |
-| Right-click a pin, or click a note's text | Edit the note |
+| Right-click a pin | Menu: **Edit note**, **Show/Hide text** or **Remove note** |
+| Click a note's text | Edit the note |
 | Double-click an empty spot on the map | Add a note there |
 | **Add note** button | Add a note near the middle of the map |
 | **Show all notes** / **Hide all notes** | Show or hide the text of every note in the zone |
@@ -71,7 +72,7 @@ The first time version 2.8 or later loads, mapnotes adds two sets of ready-made 
 - **BST solo camps** (pink pins): the Solo Levels/Camps in the Beastmaster Leveling Guide and the charm camps table in the [BST Subjob Solo Leveling Guide](https://horizonffxi.wiki/BST_Subjob_Solo_Leveling_Guide), with pets, prey and drops.
 - **Coffer spots** (orange pins): every spot where a treasure coffer can appear in the 18 coffer key zones, with which key opens it and which mobs drop the key (from the wiki's coffer key pages). Only one of a zone's spots has the coffer at a time. The spots come from LandSandBoat's coffer data, which HorizonXI is built on. In zones with several maps, mapnotes picks each coffer spot's floor by checking which map has rooms drawn at that spot (from `mapink.lua`), and confirms it with the game the first time you're in that zone.
 
-Hover over a pin to read the note, or click it to keep it open. To find one, click **Search** in the map window (or **Search notes** in the manager, or type `/mn search [text]`). Pick **Everything**, **My notes** or one of the wiki sets, type part of a note or a zone name (for example `crab`, `Garlaige` or `30-`), and tick **Only** to stay in one zone. Click a result to open its map with that note showing. In the notes manager you can hide each set's pins, **Remove** a set, or **Add** it back.
+Hover over a pin to read the note, or click it to keep it open. To find one, click **Search** in the map window (or **Search notes** in the manager, or type `/mn search [text]`). Pick **Everything**, **My notes** or one of the wiki sets, type part of a note or a zone name (for example `crab`, `Garlaige` or `30-`), and tick **Only** to stay in one zone. Click a result to open its map with that note showing. Each result has **Edit** (opens the editor) and **Remove** (click **Sure?** to confirm), and **Add note** next to **Only** adds a new note in that zone. In the notes manager you can hide each set's pins, **Remove** a set, or **Add** it back.
 
 ## The notes manager
 
