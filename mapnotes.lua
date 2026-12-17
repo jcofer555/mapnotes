@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.6';
+addon.version   = '2.7';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -81,6 +81,7 @@ local state_hash = {
     center_me_bool      = false,    -- scroll the map to you on the next frame
     center_spot_hash    = nil,      -- { zone_str, pic, mx, my } spot to scroll to on the next frame
     party_open_bool     = { false },-- party locations window
+    flash_hash          = nil,      -- { name, until_num } member whose marker flashes on the map
 };
 
 ---------------------------------------------------------------------------
@@ -328,7 +329,9 @@ local me_color_arr       = { 1.00, 0.85, 0.10, 1.0 };
 local party_color_arr    = { 0.20, 0.85, 0.30, 1.0 };
 local alliance_color_arr = { 0.30, 0.80, 0.95, 1.0 };
 local outline_color_arr  = { 0.00, 0.00, 0.00, 0.9 };
-local floor_check_secs   = 0.25;    -- how often to ask the game which floor someone is on
+local floor_check_secs   = 0.25;
+local flash_secs         = 5;       -- how long a picked member's marker flashes
+local flash_color_arr    = { 1.00, 0.30, 0.90, 1.0 };    -- how often to ask the game which floor someone is on
 
 local pos_hash = {
     table_int    = nil,     -- address of the game's map table, 0 if not found
@@ -497,6 +500,10 @@ local function GetPeople(zone_str, only_me_bool)
             local want_bool = (kind_str == 'me' and (only_me_bool or config_hash.show_me))
                            or (kind_str == 'party' and config_hash.show_party)
                            or (kind_str == 'alliance' and config_hash.show_alliance);
+            local flash_hash = state_hash.flash_hash;
+            if (flash_hash ~= nil and os.clock() < flash_hash.until_num and party:GetMemberName(i) == flash_hash.name) then
+                want_bool = true;       -- a member picked in the list shows even if their dots are off
+            end
             if (only_me_bool and i > 0) then want_bool = false; end
             if (want_bool and party:GetMemberIsActive(i) == 1 and tostring(party:GetMemberZone(i)) == zone_str) then
                 local index_int = party:GetMemberTargetIndex(i);
@@ -622,6 +629,22 @@ local function DrawPeople(zone_str, floor_int, origin_x, origin_y, side_num)
                     local color_arr = who_hash.kind == 'party' and party_color_arr or alliance_color_arr;
                     draw_list:AddCircleFilled({ cx, cy }, 5, ToColor(color_arr), 12);
                     draw_list:AddCircle({ cx, cy }, 5, ToColor(outline_color_arr), 12, 1.5);
+                end
+                -- Picked in the party list: pulsing rings for a few seconds.
+                local flash_hash = state_hash.flash_hash;
+                if (flash_hash ~= nil and flash_hash.name == who_hash.name) then
+                    local now_num = os.clock();
+                    if (now_num < flash_hash.until_num) then
+                        local phase_num = (now_num * 2) % 1;
+                        local ring_arr  = { flash_color_arr[1], flash_color_arr[2], flash_color_arr[3], 1 - phase_num };
+                        draw_list:AddCircle({ cx, cy }, 8 + phase_num * 22, ToColor(ring_arr), 24, 3);
+                        if (math.floor(now_num * 4) % 2 == 0) then
+                            draw_list:AddCircleFilled({ cx, cy }, 7, ToColor(flash_color_arr), 12);
+                        end
+                        draw_list:AddText({ cx + 10, cy - 8 }, ToColor(flash_color_arr), who_hash.name or '');
+                    else
+                        state_hash.flash_hash = nil;
+                    end
                 end
                 if (mouse_x ~= nil and math.abs(mouse_x - cx) <= 8 and math.abs(mouse_y - cy) <= 8) then
                     tip_str = who_hash.kind == 'me' and ('You (' .. (who_hash.name or '') .. ')') or who_hash.name;
@@ -1274,12 +1297,12 @@ local function DrawPartyWindow()
                 end
             end
 
-            if (imgui.SmallButton('Show##mapnotes_pshow_' .. member_hash.slot)) then
+            local label_str = ('%s  -  %s  -  %s##mapnotes_pshow_%d'):fmt(member_hash.name or '?', GetZoneName(member_hash.zone_str), where_str, member_hash.slot);
+            if (imgui.Selectable(label_str, false)) then
                 show_hash = { zone_str = member_hash.zone_str, pic = pic_int, mx = mx_num, my = my_num };
+                state_hash.flash_hash = { name = member_hash.name, until_num = os.clock() + flash_secs };
             end
-            if (imgui.IsItemHovered()) then imgui.SetTooltip('Open this zone\'s map at their spot.'); end
-            imgui.SameLine();
-            imgui.TextUnformatted(('%s  -  %s  -  %s'):fmt(member_hash.name or '?', GetZoneName(member_hash.zone_str), where_str));
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Click to open the map at their spot and flash their marker.'); end
         end
 
         imgui.Separator();

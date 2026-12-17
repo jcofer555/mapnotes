@@ -55,7 +55,7 @@ On the map of the zone you're in, a gold arrow shows where you are and which way
 | **Follow me** | Keep the map on your floor and centered on you as you move |
 | **Party** | Show party members as green dots (on by default) |
 | **Alliance** | Show alliance members as light blue dots (off by default) |
-| **Party locations** | Open a list of everyone in your party and alliance: their zone, map grid square (like `H-8`), X/Y/Z position, map floor, and how far they are from you. **Show** opens that zone's map at their spot |
+| **Party locations** | Open a list of everyone in your party and alliance: their zone, map grid square (like `H-8`), X/Y/Z position, map floor, and how far they are from you. Click a name to open that zone's map at their spot and make their marker flash for a few seconds (it shows even if their Party or Alliance dots are turned off) |
 
 Under the buttons, the map shows your own coordinates as they change: your grid square, X, Y and Z, and which map you're on in zones with several. Hover over a dot or the arrow to see the name. Party and alliance members only show on the map, and with a position in the list, when they're close enough to be loaded on your screen, the same range in which you can see them in game.
 
