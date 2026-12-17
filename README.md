@@ -9,6 +9,7 @@ Each note is a pin on the zone's map. A note's text stays hidden until you click
 1. Copy the `mapnotes` folder into your game's `addons` folder, so you have:
    ```
    HorizonXI\Game\addons\mapnotes\mapnotes.lua
+   HorizonXI\Game\addons\mapnotes\mapbounds.lua
    HorizonXI\Game\addons\mapnotes\maps\*.jpg
    ```
 2. In game, run `/addon load mapnotes`. To load it every time, add that line to your Ashita startup script.
@@ -44,6 +45,19 @@ In the map window:
 
 Pins are red when the note is hidden, blue when it's shown, and gold for a few seconds after you pick a note.
 
+## You and your party on the map
+
+On the map of the zone you're in, a gold arrow shows where you are and which way you're facing. It moves as you move. When you open the map for your own zone, it opens on the floor you're on and scrolls to you.
+
+| Control | What it does |
+| --- | --- |
+| **Find me** | Switch to your floor and scroll the map to you |
+| **Follow me** | Keep the map on your floor and centered on you as you move |
+| **Party** | Show party members as green dots (on by default) |
+| **Alliance** | Show alliance members as light blue dots (off by default) |
+
+Hover over a dot or the arrow to see the name. Party and alliance members only show when they're close enough to be loaded on your screen, the same range in which you can see them in game.
+
 ## The notes manager
 
 Type `/mn` to open the manager. In it you can:
@@ -52,6 +66,7 @@ Type `/mn` to open the manager. In it you can:
 - Turn **Use this map instead of the game map** on or off.
 - Turn **Keep the map window on top of other windows** on or off. It's on by default, and it keeps the map window and the note editor in front of other addons' windows.
 - Turn **Hide XIUI and other overlays while the map is open** on or off. It's on by default. XIUI and some other addons draw on a layer above every window, so no window can cover them. While the map is open, this setting hides Ashita's text overlays, and XIUI hides itself the same way it does for the game map. They come back when the map closes.
+- Turn **Show where I am on the map** on or off. It's on by default.
 - Set the default text size for notes.
 - Pick a zone and see its notes in a list. Tick a note's checkbox to show it on the map, so you can show just some of them. Click a note's text to find it on the map, or use **Edit** and **Delete**.
 
@@ -75,6 +90,9 @@ The note editor lets you:
 | `/mn show` / `/mn hide` | Show or hide every note in your current zone |
 | `/mn size <8-48>` | Set the default note text size |
 | `/mn autoopen` | Turn "use this map instead of the game map" on or off |
+| `/mn me` / `/mn party` / `/mn alliance` | Turn the marker for you, your party or your alliance on or off |
+| `/mn follow` | Turn "Follow me" on or off |
+| `/mn where` | Print your position, floor and map spot (for troubleshooting a marker in the wrong place) |
 | `/mn menu` | Print the name of the open game menu (for troubleshooting) |
 
 `/mapnotes` works anywhere `/mn` does.
@@ -101,4 +119,5 @@ Notes saved by version 1.x, which sat on top of the game's map, are moved onto t
 
 - An addon can't stop the game's own map from opening through the main menu or the game's map key. Typing `/map` and an Ashita `/bind` both open this map instead.
 - XIUI draws above every ImGui window. The map can only beat it by hiding it while the map is open (see the manager setting above).
-- mapnotes can't tell which floor you're standing on, so the map opens on floor 1 unless you picked a note.
+- Your marker's position comes from the HorizonXI wiki's map data where it has it, and otherwise from the game's own map table, read the same way the boussole addon does. In some dungeons with many maps the wiki pictures may not line up one to one with the game's floors, so the marker can land on the wrong floor there. `/mn where` shows what mapnotes worked out.
+- Party and alliance members who are far away (not loaded on your screen) aren't shown, because mapnotes reads positions from the characters loaded around you.

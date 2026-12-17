@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.4';
+addon.version   = '2.5';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -51,6 +51,10 @@ local default_settings_hash = T{
     map_zoom    = 100,      -- map size in percent of 512 pixels; resizing the window doesn't change it
     on_top      = true,     -- keep the map window (and note editor) above other windows
     hide_huds   = true,     -- hide XIUI and other text overlays while the map window is open
+    show_me     = true,     -- arrow for you on the map
+    show_party  = true,     -- dots for party members nearby
+    show_alliance = false,  -- dots for alliance members nearby
+    follow_me   = false,    -- keep the map on your floor and centered on you
     viewer_w    = nil,      -- map window size, remembered after you resize it
     viewer_h    = nil,
 };
@@ -74,6 +78,7 @@ local state_hash = {
     textures_hash       = { },      -- textures_hash[path_str] = { ptr, id, w, h } or false
     map_zones_arr       = nil,      -- zone ids that have a map picture (found once)
     zone_filter_arr     = { '' },   -- text typed in the map window's zone search
+    center_me_bool      = false,    -- scroll the map to you on the next frame
 };
 
 ---------------------------------------------------------------------------
@@ -287,6 +292,299 @@ local function ReleaseTextures()
     state_hash.map_zones_arr = nil;
 end
 
+---------------------------------------------------------------------------
+-- Where you and your party are on the map
+---------------------------------------------------------------------------
+-- Map edges in game coordinates from the HorizonXI wiki, for the pictures it has them for.
+local map_bounds_hash = (function ()
+    local ok_bool, result = pcall(dofile, addon.path .. 'mapbounds.lua');
+    if (ok_bool and type(result) == 'table') then return result; end
+    return { };
+end)();
+
+pcall(ffi.cdef, [[
+    typedef int32_t (__thiscall* mapnotes_floor_f)(void* pThis, float X, float Y, float Z);
+]]);
+
+-- The game's own table of zone maps: one 14-byte entry per map with its scale and offsets.
+-- Signatures and layout as used by the boussole addon (github.com/loonsies/boussole).
+local map_table_sig_str  = '8A0D????????5333C05684C95774??8A5424188B7424148B7C2410B9';
+local floor_func_sig_str = '8B542408568D4424108BF18B4C2410508B44240C';
+local floor_this_sig_str = '8B7424148B4424108B7C240C8B0D';
+local map_entry_size_int = 0x0E;
+local map_entry_max_int  = 3000;
+
+-- Unused or duplicate maps in the game's table (from Windower's ResourceExtractor).
+local skip_floors_hash = {
+    [2] = { [0] = true }, [29] = { [2] = true }, [30] = { [2] = true }, [44] = { [2] = true },
+    [140] = { [15] = true }, [142] = { [0] = true }, [169] = { [3] = true }, [171] = { [0] = true },
+    [173] = { [0] = true }, [174] = { [0] = true }, [190] = { [1001] = true }, [191] = { [0] = true },
+    [205] = { [1015] = true, [1016] = true, [18] = true }, [226] = { [0] = true }, [242] = { [0] = true },
+};
+
+local me_color_arr       = { 1.00, 0.85, 0.10, 1.0 };
+local party_color_arr    = { 0.20, 0.85, 0.30, 1.0 };
+local alliance_color_arr = { 0.30, 0.80, 0.95, 1.0 };
+local outline_color_arr  = { 0.00, 0.00, 0.00, 0.9 };
+local floor_check_secs   = 0.25;    -- how often to ask the game which floor someone is on
+
+local pos_hash = {
+    table_int    = nil,     -- address of the game's map table, 0 if not found
+    floor_func   = nil,     -- the game's "which floor is this point on" function, false if not found
+    floor_this   = nil,
+    calib_hash   = { },     -- calib_hash[zone_str] = { pics = { [n] = edges }, floor_pic = { [floor_id] = n } }
+    floor_memo   = { },     -- floor_memo[key] = { at, pic }
+    marker_err   = false,
+};
+
+local function Signed(value_int, bits_int)
+    local top_int = 2 ^ (bits_int - 1);
+    if (value_int >= top_int) then return value_int - 2 * top_int; end
+    return value_int;
+end
+
+local function GetMapTable()
+    if (pos_hash.table_int == nil) then
+        pos_hash.table_int = 0;
+        pcall(function ()
+            local addr_int = ashita.memory.find('FFXiMain.dll', 0, map_table_sig_str, 0, 0);
+            if (addr_int ~= nil and addr_int ~= 0) then
+                pos_hash.table_int = ashita.memory.read_uint32(addr_int + 0x1C) or 0;
+            end
+        end);
+    end
+    return pos_hash.table_int;
+end
+
+-- The game's maps for one zone, sorted by floor id: { floor, west, east, south, north }.
+local function GetGameZoneMaps(zone_int)
+    local table_int = GetMapTable();
+    local maps_arr  = { };
+    if (table_int == 0) then return maps_arr; end
+    local seen_hash = { };
+    local skip_hash = skip_floors_hash[zone_int] or { };
+    pcall(function ()
+        local mem = ashita.memory;
+        for i = 0, map_entry_max_int do
+            local base_int = table_int + i * map_entry_size_int;
+            if (mem.read_uint16(base_int) == zone_int) then
+                local floor_int = mem.read_uint8(base_int + 0x02);
+                local scale_int = math.abs(Signed(mem.read_uint8(base_int + 0x05), 8));
+                if (scale_int > 0 and not seen_hash[floor_int] and not skip_hash[floor_int]) then
+                    seen_hash[floor_int] = true;
+                    -- Map pixel (0-512) = position * scale / 5 - offset; Y runs north to south.
+                    local ox_int = Signed(mem.read_uint16(base_int + 0x0A), 16);
+                    local oy_int = Signed(mem.read_uint16(base_int + 0x0C), 16);
+                    local unit_num = 5 / scale_int;
+                    table.insert(maps_arr, {
+                        floor = floor_int,
+                        edges = { ox_int * unit_num, (ox_int + 512) * unit_num, -(oy_int + 512) * unit_num, -oy_int * unit_num },
+                    });
+                end
+            end
+        end
+    end);
+    table.sort(maps_arr, function (a, b) return a.floor < b.floor; end);
+    return maps_arr;
+end
+
+local function EdgesMatch(a_arr, b_arr)
+    for i = 1, 4 do
+        if (math.abs(a_arr[i] - b_arr[i]) > 3) then return false; end
+    end
+    return true;
+end
+
+-- Works out, once per zone, where each of its map pictures sits in the world and
+-- which of the game's floors each picture shows.
+local function GetCalibration(zone_str)
+    local calib_hash = pos_hash.calib_hash[zone_str];
+    if (calib_hash ~= nil) then return calib_hash; end
+    calib_hash = { pics = { }, floor_pic = { } };
+
+    local count_int = #FindMapFiles(zone_str);
+    local maps_arr  = GetGameZoneMaps(tonumber(zone_str));
+    local used_hash = { };
+
+    -- Pictures with wiki edges: use them, and find the game floor with the same edges.
+    for n = 1, count_int do
+        local edges_arr = map_bounds_hash[count_int == 1 and zone_str or ('%s_%d'):fmt(zone_str, n)];
+        if (edges_arr ~= nil) then
+            calib_hash.pics[n] = edges_arr;
+            for i, map_hash in ipairs(maps_arr) do
+                if (not used_hash[i] and EdgesMatch(map_hash.edges, edges_arr)) then
+                    used_hash[i] = true;
+                    calib_hash.floor_pic[map_hash.floor] = n;
+                    break;
+                end
+            end
+        end
+    end
+
+    -- The rest go in order: the zone's next unused game map for the next picture.
+    local next_int = 1;
+    for n = 1, count_int do
+        local has_floor_bool = false;
+        for _, pic_int in pairs(calib_hash.floor_pic) do
+            if (pic_int == n) then has_floor_bool = true; end
+        end
+        if (not has_floor_bool) then
+            while (used_hash[next_int]) do next_int = next_int + 1; end
+            local map_hash = maps_arr[next_int];
+            if (map_hash ~= nil) then
+                used_hash[next_int] = true;
+                calib_hash.floor_pic[map_hash.floor] = n;
+                if (calib_hash.pics[n] == nil) then calib_hash.pics[n] = map_hash.edges; end
+            end
+        end
+    end
+
+    pos_hash.calib_hash[zone_str] = calib_hash;
+    return calib_hash;
+end
+
+-- Asks the game which of the zone's maps a point is on. x, y are flat; z is height.
+local function GetGameFloor(x_num, y_num, z_num)
+    if (pos_hash.floor_func == nil) then
+        pos_hash.floor_func = false;
+        pcall(function ()
+            local func_int = ashita.memory.find('FFXiMain.dll', 0, floor_func_sig_str, 0, 0);
+            local this_int = ashita.memory.find('FFXiMain.dll', 0, floor_this_sig_str, 0x0E, 0);
+            if (func_int ~= nil and func_int ~= 0 and this_int ~= nil and this_int ~= 0) then
+                pos_hash.floor_func = ffi.cast('mapnotes_floor_f', func_int);
+                pos_hash.floor_this = this_int;
+            end
+        end);
+    end
+    if (not pos_hash.floor_func) then return nil; end
+    local ok_bool, floor_int = pcall(function ()
+        local obj_int = ashita.memory.read_uint32(ashita.memory.read_uint32(pos_hash.floor_this));
+        if (obj_int == 0) then return nil; end
+        return pos_hash.floor_func(ffi.cast('void*', obj_int), x_num, z_num, y_num);
+    end);
+    if (ok_bool and floor_int ~= nil) then return tonumber(floor_int); end
+    return nil;
+end
+
+-- Which picture of the zone a position is on, or nil if we can't tell.
+local function GetPictureFor(key_str, zone_str, x_num, y_num, z_num)
+    local now_num  = os.clock();
+    local memo_hash = pos_hash.floor_memo[key_str];
+    if (memo_hash ~= nil and memo_hash.zone_str == zone_str and now_num - memo_hash.at < floor_check_secs) then
+        return memo_hash.pic;
+    end
+    local calib_hash = GetCalibration(zone_str);
+    local pic_int = nil;
+    local floor_int = GetGameFloor(x_num, y_num, z_num);
+    if (floor_int ~= nil) then pic_int = calib_hash.floor_pic[floor_int]; end
+    -- One picture and nothing from the game to go on: it must be that one.
+    if (pic_int == nil and #FindMapFiles(zone_str) == 1 and (floor_int == nil or next(calib_hash.floor_pic) == nil)) then pic_int = 1; end
+    pos_hash.floor_memo[key_str] = { at = now_num, pic = pic_int, zone_str = zone_str };
+    return pic_int;
+end
+
+-- You, then party (1-5) and alliance (6-17) members loaded nearby in the same zone.
+-- Each: { name, x, y, z, yaw, kind = 'me' | 'party' | 'alliance' }.
+local function GetPeople(zone_str, only_me_bool)
+    local people_arr = { };
+    pcall(function ()
+        local party  = AshitaCore:GetMemoryManager():GetParty();
+        local entity = AshitaCore:GetMemoryManager():GetEntity();
+        for i = 0, 17 do
+            local kind_str = (i == 0 and 'me') or (i <= 5 and 'party') or 'alliance';
+            local want_bool = (kind_str == 'me' and (only_me_bool or config_hash.show_me))
+                           or (kind_str == 'party' and config_hash.show_party)
+                           or (kind_str == 'alliance' and config_hash.show_alliance);
+            if (only_me_bool and i > 0) then want_bool = false; end
+            if (want_bool and party:GetMemberIsActive(i) == 1 and tostring(party:GetMemberZone(i)) == zone_str) then
+                local index_int = party:GetMemberTargetIndex(i);
+                -- Render flag 0x200: the character is loaded near you, so its position is current.
+                if (index_int ~= nil and index_int > 0 and bit.band(entity:GetRenderFlags0(index_int) or 0, 0x200) ~= 0) then
+                    local x_num = entity:GetLocalPositionX(index_int);
+                    local y_num = entity:GetLocalPositionY(index_int);
+                    if (x_num ~= 0 or y_num ~= 0) then
+                        table.insert(people_arr, {
+                            name = party:GetMemberName(i), kind = kind_str,
+                            x = x_num, y = y_num, z = entity:GetLocalPositionZ(index_int),
+                            yaw = entity:GetLocalPositionYaw(index_int),
+                        });
+                    end
+                end
+            end
+        end
+    end);
+    return people_arr;
+end
+
+-- Spot on the map picture (0-1) for a world position, or nil.
+local function WorldToMap(edges_arr, x_num, y_num)
+    if (edges_arr == nil) then return nil; end
+    local w_num, e_num, s_num, n_num = edges_arr[1], edges_arr[2], edges_arr[3], edges_arr[4];
+    if (e_num == w_num or n_num == s_num) then return nil; end
+    return (x_num - w_num) / (e_num - w_num), (n_num - y_num) / (n_num - s_num);
+end
+
+-- Your own spot: picture number and mx, my. Nil when you're not in that zone or it can't be placed.
+local function GetMySpot(zone_str)
+    if (GetZone() ~= zone_str) then return nil; end
+    local people_arr = GetPeople(zone_str, true);
+    local me_hash = people_arr[1];
+    if (me_hash == nil or me_hash.kind ~= 'me') then return nil; end
+    local pic_int = GetPictureFor('me', zone_str, me_hash.x, me_hash.y, me_hash.z);
+    if (pic_int == nil) then return nil; end
+    local mx_num, my_num = WorldToMap(GetCalibration(zone_str).pics[pic_int], me_hash.x, me_hash.y);
+    if (mx_num == nil) then return nil; end
+    return pic_int, mx_num, my_num;
+end
+
+local function ToColor(color_arr)
+    if (imgui.GetColorU32 ~= nil) then return imgui.GetColorU32(color_arr); end
+    local r, g, b, a = math.floor(color_arr[1] * 255), math.floor(color_arr[2] * 255), math.floor(color_arr[3] * 255), math.floor(color_arr[4] * 255);
+    return bit.bor(bit.lshift(a, 24), bit.lshift(b, 16), bit.lshift(g, 8), r);
+end
+
+-- Draws you (an arrow pointing where you face) and party/alliance dots on the shown picture.
+local function DrawPeople(zone_str, floor_int, origin_x, origin_y, side_num)
+    if (GetZone() ~= zone_str) then return; end
+    local draw_list = imgui.GetWindowDrawList();
+    if (draw_list == nil) then return; end
+    local calib_hash = GetCalibration(zone_str);
+    local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
+    local tip_str = nil;
+    local people_arr = GetPeople(zone_str);
+
+    -- Party first so your arrow is drawn on top.
+    for i = #people_arr, 1, -1 do
+        local who_hash = people_arr[i];
+        local key_str  = who_hash.kind == 'me' and 'me' or ('p' .. who_hash.name);
+        if (GetPictureFor(key_str, zone_str, who_hash.x, who_hash.y, who_hash.z) == floor_int) then
+            local mx_num, my_num = WorldToMap(calib_hash.pics[floor_int], who_hash.x, who_hash.y);
+            if (mx_num ~= nil and mx_num >= -0.05 and mx_num <= 1.05 and my_num >= -0.05 and my_num <= 1.05) then
+                local cx = origin_x + mx_num * side_num;
+                local cy = origin_y + my_num * side_num;
+                if (who_hash.kind == 'me') then
+                    -- Facing: yaw 0 is east and turns toward south, which is down on the map.
+                    local dx, dy = math.cos(who_hash.yaw or 0), math.sin(who_hash.yaw or 0);
+                    local px, py = -dy, dx;
+                    local tip  = { cx + dx * 10, cy + dy * 10 };
+                    local left = { cx - dx * 6 + px * 7, cy - dy * 6 + py * 7 };
+                    local rgt  = { cx - dx * 6 - px * 7, cy - dy * 6 - py * 7 };
+                    draw_list:AddTriangleFilled(tip, left, rgt, ToColor(me_color_arr));
+                    draw_list:AddTriangle(tip, left, rgt, ToColor(outline_color_arr), 2);
+                else
+                    local color_arr = who_hash.kind == 'party' and party_color_arr or alliance_color_arr;
+                    draw_list:AddCircleFilled({ cx, cy }, 5, ToColor(color_arr), 12);
+                    draw_list:AddCircle({ cx, cy }, 5, ToColor(outline_color_arr), 12, 1.5);
+                end
+                if (mouse_x ~= nil and math.abs(mouse_x - cx) <= 8 and math.abs(mouse_y - cy) <= 8) then
+                    tip_str = who_hash.kind == 'me' and ('You (' .. (who_hash.name or '') .. ')') or who_hash.name;
+                end
+            end
+        end
+    end
+    if (tip_str ~= nil and imgui.IsWindowHovered()) then imgui.SetTooltip(tip_str); end
+end
+
 -- Every zone id with at least one map picture. Looked up once, the first time it is needed.
 local function GetMapZones()
     if (state_hash.map_zones_arr ~= nil) then return state_hash.map_zones_arr; end
@@ -369,8 +667,15 @@ local function OpenViewer(zone_str, floor_int)
     state_hash.map_files_hash[zone_str] = nil;
     if (floor_int ~= nil) then
         state_hash.viewer_floor_int = floor_int;
-    elseif (state_hash.viewer_zone_str ~= zone_str) then
-        state_hash.viewer_floor_int = 1;
+    else
+        -- Your own zone opens on the floor you're on, scrolled to you.
+        local my_pic_int = GetMySpot(zone_str);
+        if (my_pic_int ~= nil) then
+            state_hash.viewer_floor_int = my_pic_int;
+            state_hash.center_me_bool = true;
+        elseif (state_hash.viewer_zone_str ~= zone_str) then
+            state_hash.viewer_floor_int = 1;
+        end
     end
     state_hash.viewer_zone_str     = zone_str;
     state_hash.viewer_open_bool[1] = true;
@@ -654,6 +959,44 @@ local function DrawViewer()
             imgui.SetTooltip('Click a pin to show or hide its note.\nDrag a pin to move it.\nRight-click a pin or click a note to edit it.\nDouble-click the map to add a note there.');
         end
 
+        -- You, your party and alliance. Only on the map of the zone you're in.
+        local here_bool = (GetZone() == zone_str);
+        local my_pic_int, my_mx, my_my = nil, nil, nil;
+        if (here_bool) then my_pic_int, my_mx, my_my = GetMySpot(zone_str); end
+        if (imgui.Button('Find me')) then
+            if (my_pic_int ~= nil) then
+                state_hash.viewer_floor_int = my_pic_int;
+                state_hash.center_me_bool = true;
+            else
+                Log(here_bool and 'Your spot on this map is unknown.' or 'You are not in this zone.');
+            end
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Show your floor and scroll the map to you.'); end
+        imgui.SameLine();
+        local follow_arr = { config_hash.follow_me };
+        if (imgui.Checkbox('Follow me##mapnotes_follow', follow_arr)) then
+            config_hash.follow_me = follow_arr[1];
+            state_hash.dirty_bool = true;
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Keep the map on your floor and centered on you as you move.'); end
+        imgui.SameLine();
+        local party_arr = { config_hash.show_party };
+        if (imgui.Checkbox('Party##mapnotes_party', party_arr)) then
+            config_hash.show_party = party_arr[1];
+            state_hash.dirty_bool = true;
+        end
+        imgui.SameLine();
+        local alliance_arr = { config_hash.show_alliance };
+        if (imgui.Checkbox('Alliance##mapnotes_alliance', alliance_arr)) then
+            config_hash.show_alliance = alliance_arr[1];
+            state_hash.dirty_bool = true;
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Party and alliance members show when they are close enough to be loaded on your screen.'); end
+        if (config_hash.follow_me and my_pic_int ~= nil) then
+            state_hash.viewer_floor_int = my_pic_int;
+            state_hash.center_me_bool = true;
+        end
+
         local floor_int = Clamp(state_hash.viewer_floor_int, 1, math.max(#files_arr, 1));
         state_hash.viewer_floor_int = floor_int;
 
@@ -719,6 +1062,16 @@ local function DrawViewer()
                 imgui.Image(tex_hash.id, { side_num, side_num });
             end
 
+            -- Scroll so you're in the middle of the map area.
+            if (state_hash.center_me_bool and my_pic_int == floor_int and my_mx ~= nil) then
+                local view_w, view_h = GetPair(imgui.GetWindowSize());
+                if (view_w ~= nil and imgui.SetScrollX ~= nil) then
+                    imgui.SetScrollX(math.max(0, my_mx * side_num - view_w / 2));
+                    imgui.SetScrollY(math.max(0, my_my * side_num - view_h / 2));
+                end
+            end
+            state_hash.center_me_bool = false;
+
             -- Only the notes on the map being shown.
             local notes_hash = GetNotes(zone_str);
             local ids_arr = { };
@@ -769,6 +1122,13 @@ local function DrawViewer()
                         imgui.SetTooltip(note_hash.text ~= '' and note_hash.text or '(empty)');
                     end
                 end
+            end
+
+            -- You and your party, over the map but under nothing clickable.
+            local ok_bool, err_str = pcall(DrawPeople, zone_str, floor_int, origin_x, origin_y, side_num);
+            if (not ok_bool and not pos_hash.marker_err) then
+                pos_hash.marker_err = true;
+                Log('Could not draw player markers: ' .. tostring(err_str));
             end
 
             -- Double-click empty map to drop a new note there.
@@ -851,6 +1211,12 @@ local function DrawManager()
         local huds_arr = { config_hash.hide_huds };
         if (imgui.Checkbox('Hide XIUI and other overlays while the map is open', huds_arr)) then
             config_hash.hide_huds = huds_arr[1];
+            Save();
+        end
+
+        local me_arr = { config_hash.show_me };
+        if (imgui.Checkbox('Show where I am on the map', me_arr)) then
+            config_hash.show_me = me_arr[1];
             Save();
         end
 
@@ -938,6 +1304,9 @@ local function ShowHelp()
     Log('/mn show|hide      - show or hide every note in this zone');
     Log('/mn size <8-48>    - set the note text size');
     Log('/mn autoopen       - toggle using this map instead of the game map');
+    Log('/mn me|party|alliance - toggle the markers for you, your party or your alliance');
+    Log('/mn follow         - toggle keeping the map centered on you');
+    Log('/mn where          - print your floor and map spot (troubleshooting)');
     Log('/mn menu           - print the open menu name (troubleshooting)');
 end
 
@@ -998,6 +1367,22 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         config_hash.auto_open = not config_hash.auto_open;
         Save();
         Log('Use this map instead of the game map: ' .. tostring(config_hash.auto_open));
+    elseif (action_str == 'me' or action_str == 'party' or action_str == 'alliance' or action_str == 'follow') then
+        local key_str = action_str == 'follow' and 'follow_me' or ('show_' .. action_str);
+        config_hash[key_str] = not config_hash[key_str];
+        Save();
+        Log(('%s: %s'):fmt(key_str, tostring(config_hash[key_str])));
+    elseif (action_str == 'where') then
+        local zone_str = GetZone();
+        if (zone_str == nil) then return; end
+        local people_arr = GetPeople(zone_str, true);
+        local me_hash = people_arr[1];
+        local pic_int, mx_num, my_num = GetMySpot(zone_str);
+        Log(('Zone %s, game maps found: %d, position: %s, game floor: %s, map picture: %s, spot: %s'):fmt(
+            zone_str, #GetGameZoneMaps(tonumber(zone_str)),
+            me_hash and ('%.1f, %.1f, %.1f'):fmt(me_hash.x, me_hash.y, me_hash.z) or '?',
+            me_hash and tostring(GetGameFloor(me_hash.x, me_hash.y, me_hash.z)) or '?',
+            tostring(pic_int), mx_num and ('%.3f, %.3f'):fmt(mx_num, my_num) or '?'));
     elseif (action_str == 'menu') then
         Log(('Open menu: "%s"'):fmt(GetMenuName()));
     else
