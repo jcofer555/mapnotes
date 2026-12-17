@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.10';
+addon.version   = '2.11';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -913,10 +913,11 @@ local function AddNewGuides()
     end
 end
 
-local function CountPending(zone_str)
+-- Notes still waiting for a spot; with guesses_bool, also those shown on a best-guess floor.
+local function CountPending(zone_str, guesses_bool)
     local count_int = 0;
     for _, note_hash in pairs(GetNotes(zone_str)) do
-        if (note_hash.pending) then count_int = count_int + 1; end
+        if (note_hash.pending and (guesses_bool or not note_hash.guess)) then count_int = count_int + 1; end
     end
     return count_int;
 end
@@ -932,7 +933,7 @@ local function PlacePendingNotes(zone_str)
     state_hash.placed_at_hash[zone_str] = now_num;
 
     local files_int = #FindMapFiles(zone_str);
-    if (files_int == 0 or CountPending(zone_str) == 0) then return; end
+    if (files_int == 0 or CountPending(zone_str, true) == 0) then return; end
     local calib_hash = GetCalibration(zone_str);
     local here_bool  = (GetZone() == zone_str);
     local all_known_bool = true;
@@ -960,16 +961,102 @@ local function PlacePendingNotes(zone_str)
                 end
                 if (#hits_arr == 1) then pic_int = hits_arr[1]; end
             end
+            -- Still unsure which floor: show it on the first map that covers the spot for now.
+            -- It's checked again (and moved if needed) when you're in the zone.
+            if (pic_int == nil and files_int > 1 and not note_hash.guess) then
+                for n = 1, files_int do
+                    local mx_num, my_num = WorldToMap(calib_hash.pics[n], note_hash.wx, note_hash.wy);
+                    if (mx_num ~= nil and mx_num >= 0 and mx_num <= 1 and my_num >= 0 and my_num <= 1) then
+                        note_hash.mx, note_hash.my, note_hash.floor = mx_num, my_num, n;
+                        note_hash.guess = true;
+                        state_hash.dirty_bool = true;
+                        break;
+                    end
+                end
+            end
             if (pic_int ~= nil) then
                 local mx_num, my_num = WorldToMap(calib_hash.pics[pic_int], note_hash.wx, note_hash.wy);
                 if (mx_num ~= nil) then
                     note_hash.mx, note_hash.my = Clamp(mx_num, 0, 1), Clamp(my_num, 0, 1);
                     note_hash.floor   = pic_int;
                     note_hash.pending = nil;
+                    note_hash.guess   = nil;
                     state_hash.dirty_bool = true;
                 end
             end
         end
+    end
+end
+
+-- Your own notes (not the wiki ones): saved to a backup file in the addon folder, then removed.
+local function BackupAndClearMine()
+    local lines_arr = { '-- mapnotes backup of your own notes, ' .. os.date('%Y-%m-%d %H:%M:%S'),
+                        '-- Bring them back with /mn restoremine', 'return {' };
+    local count_int = 0;
+    for zone_str, notes_hash in pairs(config_hash.zones) do
+        for id_str, note_hash in pairs(notes_hash) do
+            if (note_hash.guide == nil) then
+                table.insert(lines_arr, ('    { zone = %q, text = %q, mx = %.5f, my = %.5f, floor = %d, shown = %s, size = %d },'):fmt(
+                    zone_str, note_hash.text or '', note_hash.mx or 0.5, note_hash.my or 0.5,
+                    note_hash.floor or 1, tostring(note_hash.shown == true), note_hash.size or 0));
+                count_int = count_int + 1;
+            end
+        end
+    end
+    if (count_int == 0) then return 0; end
+    table.insert(lines_arr, '};');
+
+    local name_str = 'character';
+    pcall(function ()
+        local n = AshitaCore:GetMemoryManager():GetParty():GetMemberName(0);
+        if (n ~= nil and n ~= '') then name_str = n; end
+    end);
+    local path_str = ('%smynotes_backup_%s_%s.lua'):fmt(addon.path, name_str, os.date('%Y%m%d_%H%M%S'));
+    local file = io.open(path_str, 'w');
+    if (file == nil) then
+        Log('Could not write a backup, so your notes were not removed: ' .. path_str);
+        return nil;
+    end
+    file:write(table.concat(lines_arr, '\n') .. '\n');
+    file:close();
+
+    for _, notes_hash in pairs(config_hash.zones) do
+        for id_str, note_hash in pairs(notes_hash) do
+            if (note_hash.guide == nil) then notes_hash[id_str] = nil; end
+        end
+    end
+    config_hash.last_backup = path_str;
+    state_hash.edit_hash = nil;
+    Save();
+    Log(('Removed %d of your own notes. Backup: %s'):fmt(count_int, path_str));
+    return count_int;
+end
+
+-- Puts back the notes from the last backup (as new notes).
+local function RestoreMine()
+    local path_str = config_hash.last_backup;
+    if (path_str == nil) then Log('No backup to restore.'); return; end
+    local ok_bool, list_arr = pcall(dofile, path_str);
+    if (not ok_bool or type(list_arr) ~= 'table') then Log('Could not read ' .. path_str); return; end
+    for _, item_hash in ipairs(list_arr) do
+        config_hash.zones[item_hash.zone] = config_hash.zones[item_hash.zone] or T{ };
+        config_hash.zones[item_hash.zone][tostring(config_hash.next_id)] = T{
+            text = item_hash.text, mx = item_hash.mx, my = item_hash.my, floor = item_hash.floor,
+            shown = item_hash.shown, size = item_hash.size,
+        };
+        config_hash.next_id = config_hash.next_id + 1;
+    end
+    Save();
+    Log(('Restored %d notes from %s'):fmt(#list_arr, path_str));
+end
+
+-- Asked for once (December 2026): clear the old hand-made notes, keeping a backup.
+local function ClearMineOnce()
+    if (config_hash.cleared_mine_once) then return; end
+    local result = BackupAndClearMine();
+    if (result ~= nil) then
+        config_hash.cleared_mine_once = true;
+        Save();
     end
 end
 
@@ -1059,7 +1146,7 @@ end
 -- A round pin. Returns true when it is clicked (released over it).
 local function DrawPin(id_str, note_hash, x_num, y_num, lit_bool)
     local half_num = pin_size_int / 2;
-    -- Your notes: round, red or blue. EXP camps: round, green. Coffer spots: square, orange.
+    -- Your notes: red or blue. EXP camps: green. Coffer spots: orange.
     -- Wiki pins keep their color; a white ring means the note is open.
     local guide_color_arr = guide_color_hash[note_hash.guide or ''];
     local color_arr;
@@ -1077,7 +1164,7 @@ local function DrawPin(id_str, note_hash, x_num, y_num, lit_bool)
     imgui.PushStyleColor(ImGuiCol_ButtonHovered, pin_lit_arr);
     imgui.PushStyleColor(ImGuiCol_ButtonActive, pin_lit_arr);
     imgui.PushStyleColor(ImGuiCol_Border, { 1, 1, 1, 1 });
-    imgui.PushStyleVar(ImGuiStyleVar_FrameRounding, note_hash.guide == 'coffers' and 0 or half_num);
+    imgui.PushStyleVar(ImGuiStyleVar_FrameRounding, half_num);
     imgui.PushStyleVar(ImGuiStyleVar_FrameBorderSize, ring_bool and 2 or 0);
     local clicked_bool = imgui.Button('##mapnotes_pin_' .. id_str, { pin_size_int, pin_size_int });
     imgui.PopStyleVar(2);
@@ -1159,7 +1246,7 @@ local function DrawViewerNotePicker(zone_str, floors_int)
             local note_hash = notes_hash[id_str];
             local text_str = (note_hash.text:gsub('%s+', ' '):sub(1, 40));
             if (text_str == '') then text_str = '(empty)'; end
-            if (note_hash.pending or (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide])) then
+            if ((note_hash.pending and not note_hash.guess) or (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide])) then
                 goto continue;
             end
             if (floors_int > 1) then text_str = ('%s  [map %d]'):fmt(text_str, note_hash.floor or 1); end
@@ -1298,7 +1385,7 @@ local function DrawViewer()
         -- Which pin is which.
         imgui.TextColored(pin_color_arr, 'o'); imgui.SameLine(0, 2); imgui.TextDisabled('your notes'); imgui.SameLine();
         imgui.TextColored(guide_color_hash.expcamps, 'o'); imgui.SameLine(0, 2); imgui.TextDisabled('EXP camp'); imgui.SameLine();
-        imgui.TextColored(guide_color_hash.coffers, '#'); imgui.SameLine(0, 2); imgui.TextDisabled('coffer spot (square)');
+        imgui.TextColored(guide_color_hash.coffers, 'o'); imgui.SameLine(0, 2); imgui.TextDisabled('coffer spot');
 
         local pending_int = CountPending(zone_str);
         if (pending_int > 0 and #files_arr > 0) then
@@ -1371,7 +1458,7 @@ local function DrawViewer()
             for _, id_str in ipairs(GetSortedIds(notes_hash)) do
                 local note_floor_int = notes_hash[id_str].floor or 1;
                 local note_hash = notes_hash[id_str];
-                local hidden_bool = note_hash.pending or (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide]);
+                local hidden_bool = (note_hash.pending and not note_hash.guess) or (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide]);
                 if (not hidden_bool and (#files_arr <= 1 or note_floor_int == floor_int)) then table.insert(ids_arr, id_str); end
             end
 
@@ -1393,8 +1480,8 @@ local function DrawViewer()
                 local y_num = origin_y + note_hash.my * side_num;
                 local clicked_bool = DrawPin(id_str, note_hash, x_num, y_num, IsHighlighted(zone_str, id_str));
 
-                -- Dragging a pin moves the note.
-                if (imgui.IsItemActive() and imgui.IsMouseDragging(0, 3)) then
+                -- Dragging a pin moves the note. Wiki pins stay where the wiki puts them.
+                if (note_hash.guide == nil and imgui.IsItemActive() and imgui.IsMouseDragging(0, 3)) then
                     state_hash.drag_key_str = key_str;
                     local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
                     note_hash.mx = Clamp((mouse_x - origin_x) / side_num, 0, 1);
@@ -1517,10 +1604,10 @@ local function DrawSearchWindow()
                 if (i > search_max_int) then break; end
                 local note_hash = item_hash.note;
                 local color_arr = guide_color_hash[note_hash.guide or ''] or pin_color_arr;
-                imgui.TextColored(color_arr, note_hash.guide == 'coffers' and '#' or 'o');
+                imgui.TextColored(color_arr, 'o');
                 imgui.SameLine();
                 local text_str = (note_hash.text or ''):gsub('%s+', ' '):sub(1, 70);
-                if (note_hash.pending) then text_str = text_str .. '  (placed when you visit)'; end
+                if (note_hash.pending and not note_hash.guess) then text_str = text_str .. '  (placed when you visit)'; end
                 if (imgui.Selectable(('%s  -  %s##mapnotes_sr_%s_%s'):fmt(item_hash.zone_name, text_str, item_hash.zone_str, item_hash.id_str), false)) then
                     open_hash = item_hash;
                 end
@@ -1537,10 +1624,11 @@ local function DrawSearchWindow()
         if (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide]) then
             config_hash.guides_hidden[note_hash.guide] = false;
         end
-        if (not note_hash.pending) then note_hash.shown = true; end
+        local placed_bool = not note_hash.pending or note_hash.guess;
+        if (placed_bool) then note_hash.shown = true; end
         state_hash.dirty_bool = true;
         ShowZoneMap(open_hash.zone_str, open_hash.id_str);
-        if (not note_hash.pending) then
+        if (placed_bool) then
             state_hash.center_spot_hash = { zone_str = open_hash.zone_str, pic = note_hash.floor or 1, mx = note_hash.mx, my = note_hash.my };
         end
     end
@@ -1741,7 +1829,7 @@ local function DrawManager()
                 imgui.SameLine();
                 local text_str = (note_hash.text:gsub('%s+', ' '):sub(1, 40));
                 if (text_str == '') then text_str = '(empty)'; end
-                if (note_hash.pending) then text_str = text_str .. '  (placed when you visit)'; end
+                if (note_hash.pending and not note_hash.guess) then text_str = text_str .. '  (placed when you visit)'; end
                 local view_bool = imgui.Selectable(text_str .. '##mapnotes_goto_' .. id_str, IsHighlighted(zone_str, id_str));
                 if (imgui.IsItemHovered()) then imgui.SetTooltip('Click to find this note on its map'); end
 
@@ -1782,6 +1870,8 @@ local function ShowHelp()
     Log('/mn size <8-48>    - set the note text size');
     Log('/mn autoopen       - toggle using this map instead of the game map');
     Log('/mn me|party|alliance - toggle the markers for you, your party or your alliance');
+    Log('/mn clearmine      - back up and remove all your own notes (wiki notes stay)');
+    Log('/mn restoremine    - bring back the notes from the last backup');
     Log('/mn search [text]  - find notes, EXP camps and coffer spots');
     Log('/mn wiki add|remove expcamps|coffers - add or remove the wiki notes');
     Log('/mn partylist      - open or close the party locations list (also /mn pl)');
@@ -1794,6 +1884,7 @@ end
 -- Entry Point
 ---------------------------------------------------------------------------
 MigrateNotes();
+ClearMineOnce();
 AddNewGuides();
 
 settings.register('settings', 'settings_update', function (new_hash)
@@ -1803,6 +1894,7 @@ settings.register('settings', 'settings_update', function (new_hash)
         state_hash.edit_hash = nil;
         state_hash.dirty_bool = false;
         MigrateNotes();
+        ClearMineOnce();
         AddNewGuides();
     end
 end);
@@ -1861,6 +1953,10 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         else
             Log(('Removed %d %s notes.'):fmt(RemoveGuide(key_str), GetGuideName(key_str)));
         end
+    elseif (action_str == 'clearmine') then
+        if (BackupAndClearMine() == 0) then Log('You have no notes of your own to remove.'); end
+    elseif (action_str == 'restoremine') then
+        RestoreMine();
     elseif (action_str == 'search' or action_str == 'find') then
         state_hash.search_open_bool[1] = true;
         if (#args_arr > 2) then state_hash.search_text_arr[1] = table.concat(args_arr, ' ', 3); end
