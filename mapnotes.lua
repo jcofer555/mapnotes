@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.7';
+addon.version   = '2.8';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -35,6 +35,13 @@ local pin_shown_arr     = { 0.20, 0.45, 0.95, 1.0 };    -- note shown
 local pin_lit_arr       = { 1.00, 0.80, 0.10, 1.0 };    -- note just picked
 local bubble_bg_arr     = { 0.08, 0.08, 0.08, 0.88 };
 
+-- Ready-made note sets from the wiki (guides.lua). Their pins get their own colors.
+local guide_order_arr   = { 'expcamps', 'coffers' };
+local guide_color_hash  = {
+    expcamps = { 0.15, 0.70, 0.30, 1.0 },   -- green
+    coffers  = { 0.90, 0.50, 0.10, 1.0 },   -- orange
+};
+
 -- Signature used by several public addons to read the name of the open game menu.
 local menu_ptr_int = ashita.memory.find('FFXiMain.dll', 0, '8B480C85C974??8B510885D274??3B05', 16, 0);
 
@@ -55,6 +62,8 @@ local default_settings_hash = T{
     show_party  = true,     -- dots for party members nearby
     show_alliance = false,  -- dots for alliance members nearby
     follow_me   = false,    -- keep the map on your floor and centered on you
+    guides_added  = T{ },   -- guides_added[key] = true once that set of wiki notes was added
+    guides_hidden = T{ },   -- guides_hidden[key] = true hides that set's pins on the map
     viewer_w    = nil,      -- map window size, remembered after you resize it
     viewer_h    = nil,
 };
@@ -805,6 +814,153 @@ local function SetFontSize(size_int)
 end
 
 -- Opens a zone's map, optionally jumping to one note's floor and flashing it.
+---------------------------------------------------------------------------
+-- Wiki note sets (EXP camps, coffer spots) from guides.lua
+---------------------------------------------------------------------------
+local guides_data_hash = nil;
+
+local function GetGuides()
+    if (guides_data_hash == nil) then
+        local ok_bool, result = pcall(dofile, addon.path .. 'guides.lua');
+        guides_data_hash = (ok_bool and type(result) == 'table') and result or { };
+    end
+    return guides_data_hash;
+end
+
+local function GetGuideName(key_str)
+    local guide_hash = GetGuides()[key_str];
+    return guide_hash ~= nil and guide_hash.name or key_str;
+end
+
+local function CountGuideNotes(key_str)
+    local count_int = 0;
+    for _, notes_hash in pairs(config_hash.zones) do
+        for _, note_hash in pairs(notes_hash) do
+            if (note_hash.guide == key_str) then count_int = count_int + 1; end
+        end
+    end
+    return count_int;
+end
+
+-- Removes every note from one set. Your own notes are never touched.
+local function RemoveGuide(key_str)
+    local count_int = 0;
+    for _, notes_hash in pairs(config_hash.zones) do
+        for id_str, note_hash in pairs(notes_hash) do
+            if (note_hash.guide == key_str) then
+                notes_hash[id_str] = nil;
+                count_int = count_int + 1;
+            end
+        end
+    end
+    config_hash.guides_added[key_str] = false;      -- don't add it back on its own
+    state_hash.edit_hash = nil;
+    Save();
+    return count_int;
+end
+
+-- Adds one set as new notes next to yours (any earlier copy of the set is replaced).
+local function AddGuide(key_str)
+    local guide_hash = GetGuides()[key_str];
+    if (guide_hash == nil or guide_hash.notes == nil) then return 0; end
+    RemoveGuide(key_str);
+    local count_int = 0;
+    for _, item_hash in ipairs(guide_hash.notes) do
+        local zone_str = tostring(item_hash.zone);
+        config_hash.zones[zone_str] = config_hash.zones[zone_str] or T{ };
+        local note_hash = T{
+            text  = item_hash.text or '',
+            mx    = item_hash.mx or 0.5,
+            my    = item_hash.my or 0.5,
+            floor = item_hash.floor or 1,
+            shown = false,
+            size  = 0,
+            guide = key_str,
+        };
+        if (item_hash.wx ~= nil) then
+            -- A game position: placed on its map picture when it can be worked out.
+            note_hash.wx, note_hash.wy, note_hash.wz = item_hash.wx, item_hash.wy, item_hash.wz;
+            note_hash.pending = true;
+        end
+        config_hash.zones[zone_str][tostring(config_hash.next_id)] = note_hash;
+        config_hash.next_id = config_hash.next_id + 1;
+        count_int = count_int + 1;
+    end
+    config_hash.guides_added[key_str] = true;
+    Save();
+    return count_int;
+end
+
+-- Adds any set that was never added (or removed) before. Runs once per character.
+local function AddNewGuides()
+    for _, key_str in ipairs(guide_order_arr) do
+        if (config_hash.guides_added[key_str] == nil and GetGuides()[key_str] ~= nil) then
+            local count_int = AddGuide(key_str);
+            Log(('Added %d %s notes from the wiki. Remove them in the notes manager (/mn).'):fmt(count_int, GetGuideName(key_str)));
+        end
+    end
+end
+
+local function CountPending(zone_str)
+    local count_int = 0;
+    for _, note_hash in pairs(GetNotes(zone_str)) do
+        if (note_hash.pending) then count_int = count_int + 1; end
+    end
+    return count_int;
+end
+
+-- Puts notes saved as game positions onto their map picture and floor.
+-- Single-picture zones work from anywhere; for zones with floors the game is asked
+-- which floor a spot is on, which only works while you're in that zone.
+local function PlacePendingNotes(zone_str)
+    if (zone_str == nil or config_hash.zones[zone_str] == nil) then return; end
+    local now_num = os.clock();
+    state_hash.placed_at_hash = state_hash.placed_at_hash or { };
+    if (now_num - (state_hash.placed_at_hash[zone_str] or -10) < 1) then return; end
+    state_hash.placed_at_hash[zone_str] = now_num;
+
+    local files_int = #FindMapFiles(zone_str);
+    if (files_int == 0 or CountPending(zone_str) == 0) then return; end
+    local calib_hash = GetCalibration(zone_str);
+    local here_bool  = (GetZone() == zone_str);
+    local all_known_bool = true;
+    for n = 1, files_int do
+        if (calib_hash.pics[n] == nil) then all_known_bool = false; end
+    end
+
+    for _, note_hash in pairs(config_hash.zones[zone_str]) do
+        if (note_hash.pending and note_hash.wx ~= nil) then
+            local pic_int = nil;
+            if (files_int == 1) then
+                pic_int = 1;
+            elseif (here_bool) then
+                local floor_int = GetGameFloor(note_hash.wx, note_hash.wy, note_hash.wz);
+                if (floor_int ~= nil) then pic_int = calib_hash.floor_pic[floor_int]; end
+            end
+            -- Otherwise: if exactly one floor's map covers the spot, it's that one.
+            if (pic_int == nil and files_int > 1 and all_known_bool) then
+                local hits_arr = { };
+                for n = 1, files_int do
+                    local mx_num, my_num = WorldToMap(calib_hash.pics[n], note_hash.wx, note_hash.wy);
+                    if (mx_num ~= nil and mx_num >= 0 and mx_num <= 1 and my_num >= 0 and my_num <= 1) then
+                        table.insert(hits_arr, n);
+                    end
+                end
+                if (#hits_arr == 1) then pic_int = hits_arr[1]; end
+            end
+            if (pic_int ~= nil) then
+                local mx_num, my_num = WorldToMap(calib_hash.pics[pic_int], note_hash.wx, note_hash.wy);
+                if (mx_num ~= nil) then
+                    note_hash.mx, note_hash.my = Clamp(mx_num, 0, 1), Clamp(my_num, 0, 1);
+                    note_hash.floor   = pic_int;
+                    note_hash.pending = nil;
+                    state_hash.dirty_bool = true;
+                end
+            end
+        end
+    end
+end
+
 local function ShowZoneMap(zone_str, id_str)
     if (zone_str == nil) then return; end
     local note_hash = id_str ~= nil and GetNotes(zone_str)[id_str] or nil;
@@ -891,7 +1047,8 @@ end
 -- A round pin. Returns true when it is clicked (released over it).
 local function DrawPin(id_str, note_hash, x_num, y_num, lit_bool)
     local half_num = pin_size_int / 2;
-    local color_arr = lit_bool and pin_lit_arr or (note_hash.shown and pin_shown_arr or pin_color_arr);
+    local hidden_color_arr = guide_color_hash[note_hash.guide or ''] or pin_color_arr;
+    local color_arr = lit_bool and pin_lit_arr or (note_hash.shown and pin_shown_arr or hidden_color_arr);
 
     imgui.SetCursorScreenPos({ x_num - half_num, y_num - half_num });
     imgui.PushStyleColor(ImGuiCol_Button, color_arr);
@@ -978,10 +1135,14 @@ local function DrawViewerNotePicker(zone_str, floors_int)
             local note_hash = notes_hash[id_str];
             local text_str = (note_hash.text:gsub('%s+', ' '):sub(1, 40));
             if (text_str == '') then text_str = '(empty)'; end
+            if (note_hash.pending or (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide])) then
+                goto continue;
+            end
             if (floors_int > 1) then text_str = ('%s  [map %d]'):fmt(text_str, note_hash.floor or 1); end
             if (imgui.Selectable(text_str .. '##mapnotes_vn_' .. id_str, IsHighlighted(zone_str, id_str))) then
                 picked_str = id_str;
             end
+            ::continue::
         end
         imgui.EndCombo();
     end
@@ -1107,6 +1268,10 @@ local function DrawViewer()
         end
 
         local tex_hash = files_arr[floor_int] ~= nil and LoadTexture(files_arr[floor_int]) or nil;
+        local pending_int = CountPending(zone_str);
+        if (pending_int > 0 and #files_arr > 0) then
+            imgui.TextDisabled(('%d wiki notes here get placed on the map once you visit this zone.'):fmt(pending_int));
+        end
         if (#files_arr == 0) then
             imgui.TextDisabled(('No map picture. Put one at maps\\%s.jpg in the addon folder.'):fmt(zone_str));
         end
@@ -1173,7 +1338,9 @@ local function DrawViewer()
             local ids_arr = { };
             for _, id_str in ipairs(GetSortedIds(notes_hash)) do
                 local note_floor_int = notes_hash[id_str].floor or 1;
-                if (#files_arr <= 1 or note_floor_int == floor_int) then table.insert(ids_arr, id_str); end
+                local note_hash = notes_hash[id_str];
+                local hidden_bool = note_hash.pending or (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide]);
+                if (not hidden_bool and (#files_arr <= 1 or note_floor_int == floor_int)) then table.insert(ids_arr, id_str); end
             end
 
             -- Note text first, pins after so pins stay on top.
@@ -1389,6 +1556,32 @@ local function DrawManager()
             state_hash.dirty_bool = true;
         end
 
+        -- Wiki note sets: show or hide their pins, add or remove them.
+        imgui.Separator();
+        imgui.TextUnformatted('Notes from the wiki:');
+        for _, key_str in ipairs(guide_order_arr) do
+            if (GetGuides()[key_str] ~= nil) then
+                local count_int = CountGuideNotes(key_str);
+                local pins_arr  = { not config_hash.guides_hidden[key_str] };
+                if (imgui.Checkbox(('%s (%d)##mapnotes_guide_%s'):fmt(GetGuideName(key_str), count_int, key_str), pins_arr)) then
+                    config_hash.guides_hidden[key_str] = not pins_arr[1];
+                    Save();
+                end
+                if (imgui.IsItemHovered()) then imgui.SetTooltip('Show these pins on the map'); end
+                imgui.SameLine();
+                if (count_int > 0) then
+                    if (imgui.SmallButton('Remove##mapnotes_guide_rm_' .. key_str)) then
+                        Log(('Removed %d %s notes.'):fmt(RemoveGuide(key_str), GetGuideName(key_str)));
+                    end
+                    if (imgui.IsItemHovered()) then imgui.SetTooltip('Delete all of these notes (your own notes stay)'); end
+                else
+                    if (imgui.SmallButton('Add##mapnotes_guide_add_' .. key_str)) then
+                        Log(('Added %d %s notes.'):fmt(AddGuide(key_str), GetGuideName(key_str)));
+                    end
+                end
+            end
+        end
+
         imgui.Separator();
         local zone_str = DrawZonePicker();
         if (zone_str ~= nil) then
@@ -1422,6 +1615,7 @@ local function DrawManager()
                 imgui.SameLine();
                 local text_str = (note_hash.text:gsub('%s+', ' '):sub(1, 40));
                 if (text_str == '') then text_str = '(empty)'; end
+                if (note_hash.pending) then text_str = text_str .. '  (placed when you visit)'; end
                 local view_bool = imgui.Selectable(text_str .. '##mapnotes_goto_' .. id_str, IsHighlighted(zone_str, id_str));
                 if (imgui.IsItemHovered()) then imgui.SetTooltip('Click to find this note on its map'); end
 
@@ -1462,6 +1656,7 @@ local function ShowHelp()
     Log('/mn size <8-48>    - set the note text size');
     Log('/mn autoopen       - toggle using this map instead of the game map');
     Log('/mn me|party|alliance - toggle the markers for you, your party or your alliance');
+    Log('/mn wiki add|remove expcamps|coffers - add or remove the wiki notes');
     Log('/mn partylist      - open or close the party locations list (also /mn pl)');
     Log('/mn follow         - toggle keeping the map centered on you');
     Log('/mn where          - print your floor and map spot (troubleshooting)');
@@ -1472,6 +1667,7 @@ end
 -- Entry Point
 ---------------------------------------------------------------------------
 MigrateNotes();
+AddNewGuides();
 
 settings.register('settings', 'settings_update', function (new_hash)
     if (new_hash ~= nil) then
@@ -1480,6 +1676,7 @@ settings.register('settings', 'settings_update', function (new_hash)
         state_hash.edit_hash = nil;
         state_hash.dirty_bool = false;
         MigrateNotes();
+        AddNewGuides();
     end
 end);
 
@@ -1530,6 +1727,13 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         config_hash[key_str] = not config_hash[key_str];
         Save();
         Log(('%s: %s'):fmt(key_str, tostring(config_hash[key_str])));
+    elseif (action_str == 'wiki' and (args_arr[3] == 'add' or args_arr[3] == 'remove') and GetGuides()[args_arr[4] or ''] ~= nil) then
+        local key_str = args_arr[4];
+        if (args_arr[3] == 'add') then
+            Log(('Added %d %s notes.'):fmt(AddGuide(key_str), GetGuideName(key_str)));
+        else
+            Log(('Removed %d %s notes.'):fmt(RemoveGuide(key_str), GetGuideName(key_str)));
+        end
     elseif (action_str == 'partylist' or action_str == 'pl') then
         state_hash.party_open_bool[1] = not state_hash.party_open_bool[1];
     elseif (action_str == 'where') then
@@ -1605,6 +1809,8 @@ end);
 ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     FollowGameMap();
     DrawManager();
+    PlacePendingNotes(GetZone());
+    if (state_hash.viewer_open_bool[1]) then PlacePendingNotes(state_hash.viewer_zone_str); end
     DrawViewer();
     DrawPartyWindow();
     DrawEditor();

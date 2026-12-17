@@ -10,6 +10,7 @@ Each note is a pin on the zone's map. A note's text stays hidden until you click
    ```
    HorizonXI\Game\addons\mapnotes\mapnotes.lua
    HorizonXI\Game\addons\mapnotes\mapbounds.lua
+   HorizonXI\Game\addons\mapnotes\guides.lua
    HorizonXI\Game\addons\mapnotes\maps\*.jpg
    ```
 2. In game, run `/addon load mapnotes`. To load it every time, add that line to your Ashita startup script.
@@ -43,7 +44,7 @@ In the map window:
 | **100%** | Put the map back to its normal size |
 | **Escape**, or **B** on an Xbox controller | Close the note editor, then the map window, then the party list |
 
-Pins are red when the note is hidden, blue when it's shown, and gold for a few seconds after you pick a note.
+Pins are red (green for EXP camps, orange for coffer spots) when the note is hidden, blue when it's shown, and gold for a few seconds after you pick a note.
 
 ## You and your party on the map
 
@@ -58,6 +59,15 @@ On the map of the zone you're in, a gold arrow shows where you are and which way
 | **Party locations** | Open a list of everyone in your party and alliance: their zone, map grid square (like `H-8`), X/Y/Z position, map floor, and how far they are from you. Click a name to open that zone's map at their spot and make their marker flash for a few seconds (it shows even if their Party or Alliance dots are turned off) |
 
 Under the buttons, the map shows your own coordinates as they change: your grid square, X, Y and Z, and which map you're on in zones with several. Hover over a dot or the arrow to see the name. Party and alliance members only show on the map, and with a position in the list, when they're close enough to be loaded on your screen, the same range in which you can see them in game.
+
+## Notes from the wiki
+
+The first time version 2.8 or later loads, mapnotes adds two sets of ready-made notes next to your own. It never changes or removes your own notes.
+
+- **EXP camps** (green pins): every camp on the [HorizonXI wiki's EXP Camps page](https://horizonffxi.wiki/EXP_Camps), with the level range, mobs and tips. Each camp's pin sits on the grid square the wiki gives, on the right map for zones with several. Camps with no square on the wiki sit in the map's top-left corner.
+- **Coffer spots** (orange pins): every spot where a treasure coffer can appear in the 18 coffer key zones, with which key opens it and which mobs drop the key (from the wiki's coffer key pages). Only one of a zone's spots has the coffer at a time. The spots come from LandSandBoat's coffer data, which HorizonXI is built on. In zones with several maps, a coffer spot is put on the right floor the first time you're in that zone, so until then the manager lists it as "placed when you visit".
+
+Hover over a pin to read the note, or click it to keep it open. In the notes manager you can hide each set's pins, **Remove** a set, or **Add** it back.
 
 ## The notes manager
 
@@ -92,6 +102,7 @@ The note editor lets you:
 | `/mn size <8-48>` | Set the default note text size |
 | `/mn autoopen` | Turn "use this map instead of the game map" on or off |
 | `/mn me` / `/mn party` / `/mn alliance` | Turn the marker for you, your party or your alliance on or off |
+| `/mn wiki add expcamps` / `/mn wiki remove expcamps` | Add or remove the EXP camp notes (`coffers` for the coffer spots) |
 | `/mn partylist` (or `/mn pl`) | Open or close the party locations list |
 | `/mn follow` | Turn "Follow me" on or off |
 | `/mn where` | Print your position, floor and map spot (for troubleshooting a marker in the wrong place) |
