@@ -50,6 +50,7 @@ Type `/mn` to open the manager. In it you can:
 
 - Add a note in your current zone, or open the map.
 - Turn **Use this map instead of the game map** on or off.
+- Turn **Keep the map window on top of other windows** on or off. It's on by default, and it keeps the map window and the note editor in front of other addons' windows.
 - Set the default text size for notes.
 - Pick a zone and see its notes in a list. Tick a note's checkbox to show it on the map, so you can show just some of them. Click a note's text to find it on the map, or use **Edit** and **Delete**.
 

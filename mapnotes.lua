@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.2';
+addon.version   = '2.3';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -49,6 +49,7 @@ local default_settings_hash = T{
     zones       = T{ },
     auto_open   = true,     -- open this map whenever the game's map opens
     map_zoom    = 100,      -- map size in percent of 512 pixels; resizing the window doesn't change it
+    on_top      = true,     -- keep the map window (and note editor) above other windows
     viewer_w    = nil,      -- map window size, remembered after you resize it
     viewer_h    = nil,
 };
@@ -136,6 +137,15 @@ end
 
 local function PopTextSize(pushed_bool)
     if (pushed_bool) then imgui.PopFont(); else imgui.SetWindowFontScale(1); end
+end
+
+-- Keeps our window in front of every other ImGui window, other addons' too.
+-- It waits while you're clicking or typing anywhere so it never steals a text box or a drag.
+local function KeepOnTop()
+    if (not config_hash.on_top) then return; end
+    if (imgui.IsMouseDown(0) or imgui.IsMouseDown(1)) then return; end
+    if (imgui.IsAnyItemActive ~= nil and imgui.IsAnyItemActive()) then return; end
+    imgui.SetNextWindowFocus();
 end
 
 -- Game window size; only used to convert notes saved by version 1.x.
@@ -407,6 +417,7 @@ local function DrawEditor()
     local delete_bool = false;
     local show_bool   = false;
 
+    KeepOnTop();
     if (imgui.Begin('Edit Note##mapnotes_edit', open_bool, panel_flags_int)) then
         imgui.TextUnformatted(GetZoneName(edit_hash.zone_str));
 
@@ -582,6 +593,7 @@ local function DrawViewer()
         imgui.SetNextWindowSizeConstraints({ 220, 240 }, { 4096, 4096 });
     end
 
+    KeepOnTop();
     if (imgui.Begin('Zone Map##mapnotes_viewer', state_hash.viewer_open_bool, viewer_flags_int)) then
         local win_w, win_h = GetPair(imgui.GetWindowSize());
         if (win_w ~= nil and (win_w ~= config_hash.viewer_w or win_h ~= config_hash.viewer_h)) then
@@ -788,6 +800,12 @@ local function DrawManager()
         if (imgui.Button('Add note')) then AddNote(); end
         imgui.SameLine();
         if (imgui.Button('Open map')) then ShowZoneMap(GetZone()); end
+
+        local top_arr = { config_hash.on_top };
+        if (imgui.Checkbox('Keep the map window on top of other windows', top_arr)) then
+            config_hash.on_top = top_arr[1];
+            Save();
+        end
 
         local auto_arr = { config_hash.auto_open };
         if (imgui.Checkbox('Use this map instead of the game map', auto_arr)) then
