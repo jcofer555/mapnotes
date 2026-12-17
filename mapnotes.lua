@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.12';
+addon.version   = '2.13';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -36,10 +36,21 @@ local pin_lit_arr       = { 1.00, 0.80, 0.10, 1.0 };    -- note just picked
 local bubble_bg_arr     = { 0.08, 0.08, 0.08, 0.88 };
 
 -- Ready-made note sets from the wiki (guides.lua). Their pins get their own colors.
-local guide_order_arr   = { 'expcamps', 'coffers' };
+local guide_order_arr   = { 'expcamps', 'cureburn', 'bstburn', 'bstsolo', 'coffers' };
 local guide_color_hash  = {
     expcamps = { 0.15, 0.70, 0.30, 1.0 },   -- green
+    cureburn = { 0.10, 0.85, 0.90, 1.0 },   -- cyan
+    bstburn  = { 0.60, 0.30, 0.95, 1.0 },   -- purple
+    bstsolo  = { 1.00, 0.45, 0.80, 1.0 },   -- pink
     coffers  = { 0.90, 0.50, 0.10, 1.0 },   -- orange
+};
+-- Short names for the legend and the search window.
+local guide_label_hash  = {
+    expcamps = 'EXP camps',
+    cureburn = 'Cure burn camps',
+    bstburn  = 'BST burn camps',
+    bstsolo  = 'BST solo camps',
+    coffers  = 'Coffer spots',
 };
 
 -- Signature used by several public addons to read the name of the open game menu.
@@ -93,7 +104,7 @@ local state_hash = {
     party_open_bool     = { false },-- party locations window
     search_open_bool    = { false },-- note search window
     search_text_arr     = { '' },
-    search_kind_str     = 'all',    -- all | mine | expcamps | coffers
+    search_kind_str     = 'all',    -- all | mine | a guides.lua key
     search_here_bool    = { false },-- only the zone shown in the map window
     flash_hash          = nil,      -- { name, until_num } member whose marker flashes on the map
 };
@@ -1425,8 +1436,10 @@ local function DrawViewer()
         local tex_hash = files_arr[floor_int] ~= nil and LoadTexture(files_arr[floor_int]) or nil;
         -- Which pin is which.
         imgui.TextColored(pin_color_arr, 'o'); imgui.SameLine(0, 2); imgui.TextDisabled('your notes'); imgui.SameLine();
-        imgui.TextColored(guide_color_hash.expcamps, 'o'); imgui.SameLine(0, 2); imgui.TextDisabled('EXP camp'); imgui.SameLine();
-        imgui.TextColored(guide_color_hash.coffers, 'o'); imgui.SameLine(0, 2); imgui.TextDisabled('coffer spot');
+        for _, key_str in ipairs(guide_order_arr) do
+            imgui.SameLine();
+            imgui.TextColored(guide_color_hash[key_str], 'o'); imgui.SameLine(0, 2); imgui.TextDisabled(guide_label_hash[key_str]);
+        end
 
         local pending_int = CountPending(zone_str);
         if (pending_int > 0 and #files_arr > 0) then
@@ -1582,13 +1595,14 @@ local function DrawViewer()
     if (add_hash ~= nil) then AddNote(nil, zone_str, state_hash.viewer_floor_int, add_hash.mx, add_hash.my); end
 end
 
--- Search window: every note, filtered by kind (yours, EXP camps, coffer spots) and text.
+-- Search window: every note, filtered by kind (yours or one of the wiki sets) and text.
 local search_kinds_arr = {
     { key = 'all',      label = 'Everything' },
     { key = 'mine',     label = 'My notes' },
-    { key = 'expcamps', label = 'EXP camps' },
-    { key = 'coffers',  label = 'Coffer spots' },
 };
+for _, key_str in ipairs(guide_order_arr) do
+    table.insert(search_kinds_arr, { key = key_str, label = guide_label_hash[key_str] });
+end
 local search_max_int = 300;
 
 local function DrawSearchWindow()
@@ -1600,7 +1614,7 @@ local function DrawSearchWindow()
     if (imgui.Begin('Search Notes##mapnotes_search', state_hash.search_open_bool, ImGuiWindowFlags_NoSavedSettings)) then
         -- Kind of marker.
         for i, kind_hash in ipairs(search_kinds_arr) do
-            if (i > 1) then imgui.SameLine(); end
+            if (i > 1 and i ~= 5) then imgui.SameLine(); end     -- two rows
             if (imgui.RadioButton(kind_hash.label .. '##mapnotes_sk_' .. kind_hash.key, state_hash.search_kind_str == kind_hash.key)) then
                 state_hash.search_kind_str = kind_hash.key;
             end
@@ -1914,7 +1928,7 @@ local function ShowHelp()
     Log('/mn clearmine      - back up and remove all your own notes (wiki notes stay)');
     Log('/mn restoremine    - bring back the notes from the last backup');
     Log('/mn search [text]  - find notes, EXP camps and coffer spots');
-    Log('/mn wiki add|remove expcamps|coffers - add or remove the wiki notes');
+    Log('/mn wiki add|remove expcamps|cureburn|bstburn|bstsolo|coffers - add or remove the wiki notes');
     Log('/mn partylist      - open or close the party locations list (also /mn pl)');
     Log('/mn follow         - toggle keeping the map centered on you');
     Log('/mn where          - print your floor and map spot (troubleshooting)');

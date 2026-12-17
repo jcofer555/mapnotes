@@ -45,7 +45,7 @@ In the map window:
 | **100%** | Put the map back to its normal size |
 | **Escape**, or **B** on an Xbox controller | Close the note editor, then the map window, then the party list |
 
-Your own pins are red when the note is hidden and blue when it's shown. EXP camp pins are green and coffer spot pins are orange; they keep their color and get a white ring when the note is open. EXP camp and coffer pins can't be dragged, so they stay where the wiki puts them. Any pin turns gold for a few seconds after you pick it. A legend under the map buttons shows which is which.
+Your own pins are red when the note is hidden and blue when it's shown. Wiki pins have a color per set: EXP camps green, cure burn camps cyan, BST burn camps purple, BST solo camps pink and coffer spots orange. They keep their color and get a white ring when the note is open. Wiki pins can't be dragged, so they stay where the wiki puts them. Any pin turns gold for a few seconds after you pick it. A legend under the map buttons shows which is which.
 
 ## You and your party on the map
 
@@ -65,10 +65,13 @@ Under the buttons, the map shows your own coordinates as they change: your grid 
 
 The first time version 2.8 or later loads, mapnotes adds two sets of ready-made notes next to your own. It never changes or removes your own notes.
 
-- **EXP camps** (green pins): every camp on the [HorizonXI wiki's EXP Camps page](https://horizonffxi.wiki/EXP_Camps), with the level range, mobs and tips. Each camp's pin sits on the grid square the wiki gives, on the right map for zones with several. Squares typed as plain text on the wiki are used too. The few camps with no square at all sit in the map's top-left corner.
+- **EXP camps** (green pins): every camp on the [HorizonXI wiki's EXP Camps page](https://horizonffxi.wiki/EXP_Camps), with the level range, mobs and tips. Each camp's pin sits on the grid square the wiki gives, on the right map for zones with several. Squares typed as plain text on the wiki are used too. The few camps with no square at all sit in a row along the map's top-left corner.
+- **Cure burn camps** (cyan pins): the Undead Burn Camps from the same EXP Camps page (WHM cure burn and holy parties).
+- **BST burn camps** (purple pins): from [Xlight's BST Burn Guide](https://horizonffxi.wiki/Xlight%27s_BST_Burn_Guide) and the BST Burn Party Locations in the [Beastmaster Leveling Guide](https://horizonffxi.wiki/Beastmaster_Leveling_Guide), with level range, mobs, pets and party setup. Camps the wiki gives no grid square for sit along the top-left corner of the zone's map.
+- **BST solo camps** (pink pins): the Solo Levels/Camps in the Beastmaster Leveling Guide and the charm camps table in the [BST Subjob Solo Leveling Guide](https://horizonffxi.wiki/BST_Subjob_Solo_Leveling_Guide), with pets, prey and drops.
 - **Coffer spots** (orange pins): every spot where a treasure coffer can appear in the 18 coffer key zones, with which key opens it and which mobs drop the key (from the wiki's coffer key pages). Only one of a zone's spots has the coffer at a time. The spots come from LandSandBoat's coffer data, which HorizonXI is built on. In zones with several maps, mapnotes picks each coffer spot's floor by checking which map has rooms drawn at that spot (from `mapink.lua`), and confirms it with the game the first time you're in that zone.
 
-Hover over a pin to read the note, or click it to keep it open. To find one, click **Search** in the map window (or **Search notes** in the manager, or type `/mn search [text]`). Pick **Everything**, **My notes**, **EXP camps** or **Coffer spots**, type part of a note or a zone name (for example `crab`, `Garlaige` or `30-`), and tick **Only** to stay in one zone. Click a result to open its map with that note showing. In the notes manager you can hide each set's pins, **Remove** a set, or **Add** it back.
+Hover over a pin to read the note, or click it to keep it open. To find one, click **Search** in the map window (or **Search notes** in the manager, or type `/mn search [text]`). Pick **Everything**, **My notes** or one of the wiki sets, type part of a note or a zone name (for example `crab`, `Garlaige` or `30-`), and tick **Only** to stay in one zone. Click a result to open its map with that note showing. In the notes manager you can hide each set's pins, **Remove** a set, or **Add** it back.
 
 ## The notes manager
 
@@ -106,7 +109,7 @@ The note editor lets you:
 | `/mn clearmine` | Save your own notes to a backup file in the addon folder, then remove them (wiki notes stay) |
 | `/mn restoremine` | Bring back the notes from the last backup |
 | `/mn search [text]` | Open the search window, optionally with text already typed |
-| `/mn wiki add expcamps` / `/mn wiki remove expcamps` | Add or remove the EXP camp notes (`coffers` for the coffer spots) |
+| `/mn wiki add expcamps` / `/mn wiki remove expcamps` | Add or remove the EXP camp notes (`cureburn`, `bstburn`, `bstsolo` or `coffers` for the other sets) |
 | `/mn partylist` (or `/mn pl`) | Open or close the party locations list |
 | `/mn follow` | Turn "Follow me" on or off |
 | `/mn where` | Print your position, floor and map spot (for troubleshooting a marker in the wrong place) |
