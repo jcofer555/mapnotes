@@ -11,6 +11,7 @@ Each note is a pin on the zone's map. A note's text stays hidden until you click
    HorizonXI\Game\addons\mapnotes\mapnotes.lua
    HorizonXI\Game\addons\mapnotes\mapbounds.lua
    HorizonXI\Game\addons\mapnotes\guides.lua
+   HorizonXI\Game\addons\mapnotes\mapink.lua
    HorizonXI\Game\addons\mapnotes\maps\*.jpg
    ```
 2. In game, run `/addon load mapnotes`. To load it every time, add that line to your Ashita startup script.
@@ -65,7 +66,7 @@ Under the buttons, the map shows your own coordinates as they change: your grid 
 The first time version 2.8 or later loads, mapnotes adds two sets of ready-made notes next to your own. It never changes or removes your own notes.
 
 - **EXP camps** (green pins): every camp on the [HorizonXI wiki's EXP Camps page](https://horizonffxi.wiki/EXP_Camps), with the level range, mobs and tips. Each camp's pin sits on the grid square the wiki gives, on the right map for zones with several. Camps with no square on the wiki sit in the map's top-left corner.
-- **Coffer spots** (orange pins): every spot where a treasure coffer can appear in the 18 coffer key zones, with which key opens it and which mobs drop the key (from the wiki's coffer key pages). Only one of a zone's spots has the coffer at a time. The spots come from LandSandBoat's coffer data, which HorizonXI is built on. In zones with several maps, mapnotes can't always tell from outside the zone which floor a spot is on. Until you've been in that zone, such a spot shows on the first map that covers it, and moves to the right floor the first time you're there.
+- **Coffer spots** (orange pins): every spot where a treasure coffer can appear in the 18 coffer key zones, with which key opens it and which mobs drop the key (from the wiki's coffer key pages). Only one of a zone's spots has the coffer at a time. The spots come from LandSandBoat's coffer data, which HorizonXI is built on. In zones with several maps, mapnotes picks each coffer spot's floor by checking which map has rooms drawn at that spot (from `mapink.lua`), and confirms it with the game the first time you're in that zone.
 
 Hover over a pin to read the note, or click it to keep it open. To find one, click **Search** in the map window (or **Search notes** in the manager, or type `/mn search [text]`). Pick **Everything**, **My notes**, **EXP camps** or **Coffer spots**, type part of a note or a zone name (for example `crab`, `Garlaige` or `30-`), and tick **Only** to stay in one zone. Click a result to open its map with that note showing. In the notes manager you can hide each set's pins, **Remove** a set, or **Add** it back.
 

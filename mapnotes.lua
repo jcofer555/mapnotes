@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.11';
+addon.version   = '2.12';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -64,6 +64,7 @@ local default_settings_hash = T{
     follow_me   = false,    -- keep the map on your floor and centered on you
     guides_added  = T{ },   -- guides_added[key] = true once that set of wiki notes was added
     guides_hidden = T{ },   -- guides_hidden[key] = true hides that set's pins on the map
+    guides_version = T{ },  -- guides_version[key] = version of that set that was added
     viewer_w    = nil,      -- map window size, remembered after you resize it
     viewer_h    = nil,
 };
@@ -326,6 +327,28 @@ local map_bounds_hash = (function ()
     return { };
 end)();
 
+-- Which 16-pixel cells of each multi-floor picture have rooms or paths drawn (mapink.lua).
+local map_ink_hash = (function ()
+    local ok_bool, result = pcall(dofile, addon.path .. 'mapink.lua');
+    if (ok_bool and type(result) == 'table') then return result; end
+    return { };
+end)();
+
+-- How many cells around a spot (3x3) have something drawn on picture n of a zone.
+local function InkAt(zone_str, pic_int, mx_num, my_num)
+    local ink_str = map_ink_hash[('%s_%d'):fmt(zone_str, pic_int)];
+    if (ink_str == nil) then return 0; end
+    local cx_int, cy_int = math.floor(mx_num * 32), math.floor(my_num * 32);
+    local count_int = 0;
+    for row_int = math.max(0, cy_int - 1), math.min(31, cy_int + 1) do
+        local row_num = tonumber(ink_str:sub(row_int * 8 + 1, row_int * 8 + 8), 16) or 0;
+        for col_int = math.max(0, cx_int - 1), math.min(31, cx_int + 1) do
+            if (bit.band(row_num, bit.lshift(1, 31 - col_int)) ~= 0) then count_int = count_int + 1; end
+        end
+    end
+    return count_int;
+end
+
 pcall(ffi.cdef, [[
     typedef int32_t (__thiscall* mapnotes_floor_f)(void* pThis, float X, float Y, float Z);
 ]]);
@@ -414,9 +437,11 @@ local function GetGameZoneMaps(zone_int)
     return maps_arr;
 end
 
+-- The wiki's edges are close to the game's but can be off by a few percent.
 local function EdgesMatch(a_arr, b_arr)
+    local span_num = math.abs(a_arr[2] - a_arr[1]);
     for i = 1, 4 do
-        if (math.abs(a_arr[i] - b_arr[i]) > 3) then return false; end
+        if (math.abs(a_arr[i] - b_arr[i]) > span_num * 0.08) then return false; end
     end
     return true;
 end
@@ -432,7 +457,8 @@ local function GetCalibration(zone_str)
     local maps_arr  = GetGameZoneMaps(tonumber(zone_str));
     local used_hash = { };
 
-    -- Pictures with wiki edges: use them, and find the game floor with the same edges.
+    -- Pictures with wiki edges: find the game floor with about the same edges and use the
+    -- game's exact edges. The wiki's are only used when the game's table can't be read.
     for n = 1, count_int do
         local edges_arr = map_bounds_hash[count_int == 1 and zone_str or ('%s_%d'):fmt(zone_str, n)];
         if (edges_arr ~= nil) then
@@ -441,6 +467,7 @@ local function GetCalibration(zone_str)
                 if (not used_hash[i] and EdgesMatch(map_hash.edges, edges_arr)) then
                     used_hash[i] = true;
                     calib_hash.floor_pic[map_hash.floor] = n;
+                    calib_hash.pics[n] = map_hash.edges;
                     break;
                 end
             end
@@ -899,6 +926,7 @@ local function AddGuide(key_str)
         count_int = count_int + 1;
     end
     config_hash.guides_added[key_str] = true;
+    config_hash.guides_version[key_str] = guide_hash.version or 1;
     Save();
     return count_int;
 end
@@ -906,9 +934,15 @@ end
 -- Adds any set that was never added (or removed) before. Runs once per character.
 local function AddNewGuides()
     for _, key_str in ipairs(guide_order_arr) do
-        if (config_hash.guides_added[key_str] == nil and GetGuides()[key_str] ~= nil) then
-            local count_int = AddGuide(key_str);
-            Log(('Added %d %s notes from the wiki. Remove them in the notes manager (/mn).'):fmt(count_int, GetGuideName(key_str)));
+        local guide_hash = GetGuides()[key_str];
+        if (guide_hash ~= nil) then
+            if (config_hash.guides_added[key_str] == nil) then
+                local count_int = AddGuide(key_str);
+                Log(('Added %d %s notes from the wiki. Remove them in the notes manager (/mn).'):fmt(count_int, GetGuideName(key_str)));
+            elseif (config_hash.guides_added[key_str] == true and (config_hash.guides_version[key_str] or 1) < (guide_hash.version or 1)) then
+                local count_int = AddGuide(key_str);
+                Log(('Updated the %d %s notes from the wiki.'):fmt(count_int, GetGuideName(key_str)));
+            end
         end
     end
 end
@@ -961,16 +995,23 @@ local function PlacePendingNotes(zone_str)
                 end
                 if (#hits_arr == 1) then pic_int = hits_arr[1]; end
             end
-            -- Still unsure which floor: show it on the first map that covers the spot for now.
-            -- It's checked again (and moved if needed) when you're in the zone.
-            if (pic_int == nil and files_int > 1 and not note_hash.guess) then
+            -- Still unsure which floor: pick the map that has rooms drawn at that spot.
+            -- It's checked again with the game (and moved if needed) when you're in the zone.
+            if (pic_int == nil and files_int > 1) then
+                local best_int, best_ink_int = nil, -1;
                 for n = 1, files_int do
                     local mx_num, my_num = WorldToMap(calib_hash.pics[n], note_hash.wx, note_hash.wy);
                     if (mx_num ~= nil and mx_num >= 0 and mx_num <= 1 and my_num >= 0 and my_num <= 1) then
-                        note_hash.mx, note_hash.my, note_hash.floor = mx_num, my_num, n;
+                        local ink_int = InkAt(zone_str, n, mx_num, my_num);
+                        if (ink_int > best_ink_int) then best_int, best_ink_int = n, ink_int; end
+                    end
+                end
+                if (best_int ~= nil) then
+                    local mx_num, my_num = WorldToMap(calib_hash.pics[best_int], note_hash.wx, note_hash.wy);
+                    if (note_hash.floor ~= best_int or not note_hash.guess or math.abs(note_hash.mx - mx_num) > 0.001) then
+                        note_hash.mx, note_hash.my, note_hash.floor = mx_num, my_num, best_int;
                         note_hash.guess = true;
                         state_hash.dirty_bool = true;
-                        break;
                     end
                 end
             end
