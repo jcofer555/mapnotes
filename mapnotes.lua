@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.15';
+addon.version   = '2.16';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -72,6 +72,7 @@ local default_settings_hash = T{
     show_me     = true,     -- arrow for you on the map
     show_party  = true,     -- dots for party members nearby
     show_alliance = false,  -- dots for alliance members nearby
+    far_party     = true,   -- ask the server where far-away members are, like the game's map does
     follow_me   = false,    -- keep the map on your floor and centered on you
     guides_added  = T{ },   -- guides_added[key] = true once that set of wiki notes was added
     guides_hidden = T{ },   -- guides_hidden[key] = true hides that set's pins on the map
@@ -583,7 +584,49 @@ local function GetPictureFor(key_str, zone_str, x_num, y_num, z_num)
     return pic_int;
 end
 
--- You, then party (1-5) and alliance (6-17) members loaded nearby in the same zone.
+-- Members too far away to be loaded: the server tells the game where they are when the
+-- game's map asks (packet 0x0D2 out, one 0x0A0 back per member in the zone). We ask the
+-- same way while our map or party list is open, and keep the answers here by server id.
+local far_hash      = { };      -- far_hash[server id] = { zone_str, x, y, z, at }
+local far_max_age   = 12;       -- seconds an answer stays good
+local far_every_num = 3;        -- seconds between requests
+local far_last_num  = 0;
+
+local function GetFarSpot(party, i, zone_str)
+    local id_int = party:GetMemberServerId(i);
+    local far_spot = id_int ~= nil and far_hash[id_int] or nil;
+    if (far_spot ~= nil and far_spot.zone_str == zone_str and os.clock() - far_spot.at < far_max_age) then
+        return far_spot;
+    end
+    return nil;
+end
+
+local function RequestFarSpots()
+    if (not config_hash.far_party) then return; end
+    if (not (state_hash.viewer_open_bool[1] or state_hash.party_open_bool[1])) then return; end
+    if (not (config_hash.show_party or config_hash.show_alliance or state_hash.party_open_bool[1])) then return; end
+    local now_num = os.clock();
+    if (now_num - far_last_num < far_every_num) then return; end
+    far_last_num = now_num;
+    pcall(function ()
+        local party = AshitaCore:GetMemoryManager():GetParty();
+        local zone_int = party:GetMemberZone(0);
+        if (zone_int == nil or zone_int == 0) then return; end
+        -- Only worth asking when someone else is in this zone.
+        local other_bool = false;
+        for i = 1, 17 do
+            if (party:GetMemberIsActive(i) == 1 and party:GetMemberZone(i) == zone_int) then other_bool = true; end
+        end
+        if (not other_bool) then return; end
+        AshitaCore:GetPacketManager():AddOutgoingPacket(0xD2, {
+            0xD2, 0x04, 0x00, 0x00,
+            bit.band(zone_int, 0xFF), bit.band(bit.rshift(zone_int, 8), 0xFF), 0x00, 0x00,
+        });
+    end);
+end
+
+-- You, then party (1-5) and alliance (6-17) members in the same zone: loaded nearby, or
+-- anywhere in the zone once the server has said where they are.
 -- Each: { name, x, y, z, yaw, kind = 'me' | 'party' | 'alliance' }.
 local function GetPeople(zone_str, only_me_bool)
     local people_arr = { };
@@ -602,17 +645,26 @@ local function GetPeople(zone_str, only_me_bool)
             if (only_me_bool and i > 0) then want_bool = false; end
             if (want_bool and party:GetMemberIsActive(i) == 1 and tostring(party:GetMemberZone(i)) == zone_str) then
                 local index_int = party:GetMemberTargetIndex(i);
+                local added_bool = false;
                 -- Render flag 0x200: the character is loaded near you, so its position is current.
                 if (index_int ~= nil and index_int > 0 and bit.band(entity:GetRenderFlags0(index_int) or 0, 0x200) ~= 0) then
                     local x_num = entity:GetLocalPositionX(index_int);
                     local y_num = entity:GetLocalPositionY(index_int);
                     if (x_num ~= 0 or y_num ~= 0) then
+                        added_bool = true;
                         table.insert(people_arr, {
                             name = party:GetMemberName(i), kind = kind_str,
                             x = x_num, y = y_num, z = entity:GetLocalPositionZ(index_int),
                             yaw = entity:GetLocalPositionYaw(index_int),
                         });
                     end
+                end
+                local far_spot = (not added_bool and i > 0) and GetFarSpot(party, i, zone_str) or nil;
+                if (far_spot ~= nil) then
+                    table.insert(people_arr, {
+                        name = party:GetMemberName(i), kind = kind_str, far = true,
+                        x = far_spot.x, y = far_spot.y, z = far_spot.z, yaw = 0,
+                    });
                 end
             end
         end
@@ -655,6 +707,12 @@ local function GetMembers()
                     local x_num, y_num = entity:GetLocalPositionX(index_int), entity:GetLocalPositionY(index_int);
                     if (x_num ~= 0 or y_num ~= 0) then
                         member_hash.x, member_hash.y, member_hash.z = x_num, y_num, entity:GetLocalPositionZ(index_int);
+                    end
+                end
+                if (member_hash.x == nil and i > 0) then
+                    local far_spot = GetFarSpot(party, i, member_hash.zone_str);
+                    if (far_spot ~= nil) then
+                        member_hash.x, member_hash.y, member_hash.z, member_hash.far = far_spot.x, far_spot.y, far_spot.z, true;
                     end
                 end
                 table.insert(members_arr, member_hash);
@@ -1811,10 +1869,11 @@ local function DrawPartyWindow()
 
             local where_str;
             if (member_hash.x == nil) then
-                where_str = 'too far away to see';
+                where_str = config_hash.far_party and 'position not known yet' or 'too far away to see';
             else
                 where_str = ('(%s)  X %.1f  Y %.1f  Z %.1f'):fmt(GridName(mx_num, my_num), member_hash.x, member_hash.y, member_hash.z);
                 if (pic_int ~= nil and #FindMapFiles(member_hash.zone_str) > 1) then where_str = where_str .. '  map ' .. pic_int; end
+                if (member_hash.far) then where_str = where_str .. '  (far)'; end
                 if (me_hash ~= nil and me_hash.x ~= nil and member_hash.kind ~= 'me') then
                     local dx, dy = member_hash.x - me_hash.x, member_hash.y - me_hash.y;
                     where_str = where_str .. ('  %.1f yalms'):fmt(math.sqrt(dx * dx + dy * dy));
@@ -1830,7 +1889,9 @@ local function DrawPartyWindow()
         end
 
         imgui.Separator();
-        imgui.TextDisabled('Members far away show only their zone. Positions update as they move.');
+        imgui.TextDisabled(config_hash.far_party
+            and 'Members in your zone show anywhere in it; far ones update every few seconds. Others show their zone.'
+            or 'Members far away show only their zone. Positions update as they move. (/mn far to show them)');
     end
     imgui.End();
 
@@ -2021,6 +2082,7 @@ local function ShowHelp()
     Log('/mn wiki add|remove expcamps|cureburn|bstburn|bstsolo|coffers - add or remove the wiki notes');
     Log('/mn partylist      - open or close the party locations list (also /mn pl)');
     Log('/mn follow         - toggle keeping the map centered on you');
+    Log('/mn far            - toggle asking the server where far-away party members are');
     Log('/mn where          - print your floor and map spot (troubleshooting)');
     Log('/mn menu           - print the open menu name (troubleshooting)');
 end
@@ -2086,8 +2148,8 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         config_hash.auto_open = not config_hash.auto_open;
         Save();
         Log('Use this map instead of the game map: ' .. tostring(config_hash.auto_open));
-    elseif (action_str == 'me' or action_str == 'party' or action_str == 'alliance' or action_str == 'follow') then
-        local key_str = action_str == 'follow' and 'follow_me' or ('show_' .. action_str);
+    elseif (action_str == 'me' or action_str == 'party' or action_str == 'alliance' or action_str == 'follow' or action_str == 'far') then
+        local key_str = (action_str == 'follow' and 'follow_me') or (action_str == 'far' and 'far_party') or ('show_' .. action_str);
         config_hash[key_str] = not config_hash[key_str];
         Save();
         Log(('%s: %s'):fmt(key_str, tostring(config_hash[key_str])));
@@ -2188,6 +2250,7 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     DrawManager();
     PlacePendingNotes(GetZone());
     if (state_hash.viewer_open_bool[1]) then PlacePendingNotes(state_hash.viewer_zone_str); end
+    RequestFarSpots();
     DrawViewer();
     DrawPartyWindow();
     DrawSearchWindow();
@@ -2196,6 +2259,21 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
 
     -- Write to disk once the mouse is released, not on every frame of a drag.
     if (state_hash.dirty_bool and not imgui.IsMouseDown(0)) then Save(); end
+end);
+
+-- Where far-away party and alliance members are (answer to the map's request).
+-- 0x04 server id (uint32), 0x08 zone (int16), 0x0C x, 0x10 height, 0x14 y (floats).
+ashita.events.register('packet_in', 'mapnotes_packet_in_cb', function (e)
+    if (e.id ~= 0xA0 or e.size < 0x18) then return; end
+    pcall(function ()
+        local ptr = ffi.cast('const uint8_t*', e.data);
+        local id_int   = ffi.cast('const uint32_t*', ptr + 0x04)[0];
+        local zone_int = ffi.cast('const int16_t*', ptr + 0x08)[0];
+        local x_num    = ffi.cast('const float*', ptr + 0x0C)[0];
+        local h_num    = ffi.cast('const float*', ptr + 0x10)[0];
+        local y_num    = ffi.cast('const float*', ptr + 0x14)[0];
+        far_hash[tonumber(id_int)] = { zone_str = tostring(zone_int), x = x_num, y = y_num, z = h_num, at = os.clock() };
+    end);
 end);
 
 ashita.events.register('unload', 'mapnotes_unload_cb', function ()

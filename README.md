@@ -60,7 +60,7 @@ On the map of the zone you're in, a gold arrow shows where you are and which way
 | **Alliance** | Show alliance members as light blue dots (off by default) |
 | **Party locations** | Open a list of everyone in your party and alliance: their zone, map grid square (like `H-8`), X/Y/Z position, map floor, and how far they are from you. Click a name to open that zone's map at their spot and make their marker flash for a few seconds (it shows even if their Party or Alliance dots are turned off) |
 
-Under the buttons, the map shows your own coordinates as they change: your grid square, X, Y and Z, and which map you're on in zones with several. Hover over a dot or the arrow to see the name. Party and alliance members only show on the map, and with a position in the list, when they're close enough to be loaded on your screen, the same range in which you can see them in game.
+Under the buttons, the map shows your own coordinates as they change: your grid square, X, Y and Z, and which map you're on in zones with several. Hover over a dot or the arrow to see the name. Party and alliance members show anywhere in your zone. Nearby members come from the characters loaded on your screen; for those farther away, mapnotes asks the server where they are every few seconds while the map or the party list is open, the same request the game's own map sends. Far-away positions refresh every few seconds instead of every frame. Type `/mn far` to turn the request off, which limits dots to nearby members. Members in other zones aren't shown on your zone's map.
 
 ## Notes from the wiki
 
@@ -112,6 +112,7 @@ The note editor lets you:
 | `/mn search [text]` | Open the search window, optionally with text already typed |
 | `/mn wiki add expcamps` / `/mn wiki remove expcamps` | Add or remove the EXP camp notes (`cureburn`, `bstburn`, `bstsolo` or `coffers` for the other sets) |
 | `/mn partylist` (or `/mn pl`) | Open or close the party locations list |
+| `/mn far` | Turn asking the server for far-away party/alliance positions on or off (on by default) |
 | `/mn follow` | Turn "Follow me" on or off |
 | `/mn where` | Print your position, floor and map spot (for troubleshooting a marker in the wrong place) |
 | `/mn menu` | Print the name of the open game menu (for troubleshooting) |
@@ -141,4 +142,4 @@ Notes saved by version 1.x, which sat on top of the game's map, are moved onto t
 - An addon can't stop the game's own map from opening through the main menu or the game's map key. Typing `/map` and an Ashita `/bind` both open this map instead.
 - XIUI draws above every ImGui window. The map can only beat it by hiding it while the map is open (see the manager setting above).
 - Your marker's position comes from the HorizonXI wiki's map data where it has it, and otherwise from the game's own map table, read the same way the boussole addon does. In some dungeons with many maps the wiki pictures may not line up one to one with the game's floors, so the marker can land on the wrong floor there. `/mn where` shows what mapnotes worked out.
-- Party and alliance members who are far away (not loaded on your screen) aren't shown, because mapnotes reads positions from the characters loaded around you.
+- Far-away party and alliance members are only shown in the zone you're in, because the server only reports members in your zone.
