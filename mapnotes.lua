@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.5';
+addon.version   = '2.6';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -79,6 +79,8 @@ local state_hash = {
     map_zones_arr       = nil,      -- zone ids that have a map picture (found once)
     zone_filter_arr     = { '' },   -- text typed in the map window's zone search
     center_me_bool      = false,    -- scroll the map to you on the next frame
+    center_spot_hash    = nil,      -- { zone_str, pic, mx, my } spot to scroll to on the next frame
+    party_open_bool     = { false },-- party locations window
 };
 
 ---------------------------------------------------------------------------
@@ -522,6 +524,51 @@ local function WorldToMap(edges_arr, x_num, y_num)
     local w_num, e_num, s_num, n_num = edges_arr[1], edges_arr[2], edges_arr[3], edges_arr[4];
     if (e_num == w_num or n_num == s_num) then return nil; end
     return (x_num - w_num) / (e_num - w_num), (n_num - y_num) / (n_num - s_num);
+end
+
+-- Map grid square like the game's, for example "H-8": 32-pixel squares starting 16 pixels in.
+local function GridName(mx_num, my_num)
+    if (mx_num == nil) then return '?'; end
+    local col_int = Clamp(math.floor((mx_num * 512 - 16) / 32), 0, 25);
+    local row_int = math.max(1, math.floor((my_num * 512 - 16) / 32) + 1);
+    return ('%s-%d'):fmt(string.char(65 + col_int), row_int);
+end
+
+-- Everyone in your party and alliance, wherever they are. Position is nil unless loaded near you.
+-- Each: { slot, name, kind, zone_str, x, y, z }.
+local function GetMembers()
+    local members_arr = { };
+    pcall(function ()
+        local party  = AshitaCore:GetMemoryManager():GetParty();
+        local entity = AshitaCore:GetMemoryManager():GetEntity();
+        for i = 0, 17 do
+            if (party:GetMemberIsActive(i) == 1) then
+                local member_hash = {
+                    slot = i, name = party:GetMemberName(i),
+                    kind = (i == 0 and 'me') or (i <= 5 and 'party') or 'alliance',
+                    zone_str = tostring(party:GetMemberZone(i)),
+                };
+                local index_int = party:GetMemberTargetIndex(i);
+                if (index_int ~= nil and index_int > 0 and bit.band(entity:GetRenderFlags0(index_int) or 0, 0x200) ~= 0) then
+                    local x_num, y_num = entity:GetLocalPositionX(index_int), entity:GetLocalPositionY(index_int);
+                    if (x_num ~= 0 or y_num ~= 0) then
+                        member_hash.x, member_hash.y, member_hash.z = x_num, y_num, entity:GetLocalPositionZ(index_int);
+                    end
+                end
+                table.insert(members_arr, member_hash);
+            end
+        end
+    end);
+    return members_arr;
+end
+
+-- Picture number and spot (0-1) for a member with a known position in a zone, or nil.
+local function GetSpotFor(key_str, zone_str, x_num, y_num, z_num)
+    local pic_int = GetPictureFor(key_str, zone_str, x_num, y_num, z_num);
+    if (pic_int == nil) then return nil; end
+    local mx_num, my_num = WorldToMap(GetCalibration(zone_str).pics[pic_int], x_num, y_num);
+    if (mx_num == nil) then return nil; end
+    return pic_int, mx_num, my_num;
 end
 
 -- Your own spot: picture number and mx, my. Nil when you're not in that zone or it can't be placed.
@@ -992,6 +1039,23 @@ local function DrawViewer()
             state_hash.dirty_bool = true;
         end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Party and alliance members show when they are close enough to be loaded on your screen.'); end
+        imgui.SameLine();
+        if (imgui.Button('Party locations')) then
+            state_hash.party_open_bool[1] = not state_hash.party_open_bool[1];
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('List where your party and alliance members are.'); end
+
+        -- Your coordinates, live.
+        if (here_bool) then
+            local me_hash = GetPeople(zone_str, true)[1];
+            if (me_hash ~= nil) then
+                imgui.TextUnformatted(('You: %s   X %.1f   Y %.1f   Z %.1f%s'):fmt(
+                    my_mx ~= nil and ('(' .. GridName(my_mx, my_my) .. ')') or '(?)',
+                    me_hash.x, me_hash.y, me_hash.z,
+                    (my_pic_int ~= nil and #files_arr > 1) and ('   map ' .. my_pic_int) or ''));
+            end
+        end
+
         if (config_hash.follow_me and my_pic_int ~= nil) then
             state_hash.viewer_floor_int = my_pic_int;
             state_hash.center_me_bool = true;
@@ -1063,14 +1127,23 @@ local function DrawViewer()
             end
 
             -- Scroll so you're in the middle of the map area.
+            local cx_num, cy_num = nil, nil;
             if (state_hash.center_me_bool and my_pic_int == floor_int and my_mx ~= nil) then
+                cx_num, cy_num = my_mx, my_my;
+            end
+            local spot_hash = state_hash.center_spot_hash;
+            if (spot_hash ~= nil and spot_hash.zone_str == zone_str and spot_hash.pic == floor_int) then
+                cx_num, cy_num = spot_hash.mx, spot_hash.my;
+            end
+            if (cx_num ~= nil) then
                 local view_w, view_h = GetPair(imgui.GetWindowSize());
                 if (view_w ~= nil and imgui.SetScrollX ~= nil) then
-                    imgui.SetScrollX(math.max(0, my_mx * side_num - view_w / 2));
-                    imgui.SetScrollY(math.max(0, my_my * side_num - view_h / 2));
+                    imgui.SetScrollX(math.max(0, cx_num * side_num - view_w / 2));
+                    imgui.SetScrollY(math.max(0, cy_num * side_num - view_h / 2));
                 end
             end
             state_hash.center_me_bool = false;
+            state_hash.center_spot_hash = nil;
 
             -- Only the notes on the map being shown.
             local notes_hash = GetNotes(zone_str);
@@ -1157,6 +1230,67 @@ local function DrawViewer()
     end
     if (edit_str ~= nil) then OpenEditor(zone_str, edit_str); end
     if (add_hash ~= nil) then AddNote(nil, zone_str, state_hash.viewer_floor_int, add_hash.mx, add_hash.my); end
+end
+
+-- Window listing where everyone in your party and alliance is.
+local function DrawPartyWindow()
+    if (not state_hash.party_open_bool[1]) then return; end
+    local show_hash = nil;      -- { zone_str, pic, mx, my } to show on the map after drawing
+
+    KeepOnTop();
+    if (imgui.Begin('Party Locations##mapnotes_party', state_hash.party_open_bool, panel_flags_int)) then
+        local members_arr = GetMembers();
+        local me_hash = nil;
+        for _, member_hash in ipairs(members_arr) do
+            if (member_hash.kind == 'me') then me_hash = member_hash; end
+        end
+
+        if (#members_arr <= 1) then
+            imgui.TextDisabled('You are not in a party.');
+        end
+
+        local last_kind_str = nil;
+        for _, member_hash in ipairs(members_arr) do
+            if (member_hash.kind ~= last_kind_str) then
+                if (member_hash.kind == 'alliance') then imgui.Separator(); imgui.TextDisabled('Alliance'); end
+                last_kind_str = member_hash.kind;
+            end
+
+            local pic_int, mx_num, my_num = nil, nil, nil;
+            if (member_hash.x ~= nil) then
+                pic_int, mx_num, my_num = GetSpotFor(member_hash.kind == 'me' and 'me' or ('p' .. member_hash.name),
+                    member_hash.zone_str, member_hash.x, member_hash.y, member_hash.z);
+            end
+
+            local where_str;
+            if (member_hash.x == nil) then
+                where_str = 'too far away to see';
+            else
+                where_str = ('(%s)  X %.1f  Y %.1f  Z %.1f'):fmt(GridName(mx_num, my_num), member_hash.x, member_hash.y, member_hash.z);
+                if (pic_int ~= nil and #FindMapFiles(member_hash.zone_str) > 1) then where_str = where_str .. '  map ' .. pic_int; end
+                if (me_hash ~= nil and me_hash.x ~= nil and member_hash.kind ~= 'me') then
+                    local dx, dy = member_hash.x - me_hash.x, member_hash.y - me_hash.y;
+                    where_str = where_str .. ('  %.1f yalms'):fmt(math.sqrt(dx * dx + dy * dy));
+                end
+            end
+
+            if (imgui.SmallButton('Show##mapnotes_pshow_' .. member_hash.slot)) then
+                show_hash = { zone_str = member_hash.zone_str, pic = pic_int, mx = mx_num, my = my_num };
+            end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Open this zone\'s map at their spot.'); end
+            imgui.SameLine();
+            imgui.TextUnformatted(('%s  -  %s  -  %s'):fmt(member_hash.name or '?', GetZoneName(member_hash.zone_str), where_str));
+        end
+
+        imgui.Separator();
+        imgui.TextDisabled('Members far away show only their zone. Positions update as they move.');
+    end
+    imgui.End();
+
+    if (show_hash ~= nil) then
+        OpenViewer(show_hash.zone_str, show_hash.pic);
+        if (show_hash.mx ~= nil) then state_hash.center_spot_hash = show_hash; end
+    end
 end
 
 -- Dropdown of zones with notes. Returns the zone to list, or nil if there is none.
@@ -1305,6 +1439,7 @@ local function ShowHelp()
     Log('/mn size <8-48>    - set the note text size');
     Log('/mn autoopen       - toggle using this map instead of the game map');
     Log('/mn me|party|alliance - toggle the markers for you, your party or your alliance');
+    Log('/mn partylist      - open or close the party locations list (also /mn pl)');
     Log('/mn follow         - toggle keeping the map centered on you');
     Log('/mn where          - print your floor and map spot (troubleshooting)');
     Log('/mn menu           - print the open menu name (troubleshooting)');
@@ -1372,6 +1507,8 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         config_hash[key_str] = not config_hash[key_str];
         Save();
         Log(('%s: %s'):fmt(key_str, tostring(config_hash[key_str])));
+    elseif (action_str == 'partylist' or action_str == 'pl') then
+        state_hash.party_open_bool[1] = not state_hash.party_open_bool[1];
     elseif (action_str == 'where') then
         local zone_str = GetZone();
         if (zone_str == nil) then return; end
@@ -1405,11 +1542,15 @@ local function CloseTopWindow()
         -- If the game's map is open too, let the press reach the game so it closes as well.
         return not (menu_ptr_int ~= 0 and IsMapOpen());
     end
+    if (state_hash.party_open_bool[1]) then
+        state_hash.party_open_bool[1] = false;
+        return true;
+    end
     return false;
 end
 
 local function AnyWindowOpen()
-    return state_hash.edit_hash ~= nil or state_hash.viewer_open_bool[1];
+    return state_hash.edit_hash ~= nil or state_hash.viewer_open_bool[1] or state_hash.party_open_bool[1];
 end
 
 local vk_escape_int  = 0x1B;
@@ -1442,6 +1583,7 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     FollowGameMap();
     DrawManager();
     DrawViewer();
+    DrawPartyWindow();
     DrawEditor();
     UpdateHudHiding();
 

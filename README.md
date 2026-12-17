@@ -41,7 +41,7 @@ In the map window:
 | **Map size** slider | Set how big the map is, from 25% to 400% (100% is 512 pixels). When the map is bigger than the window, scroll to see the rest |
 | **Fit to window** | Set the map size once so it fits the window as it is now |
 | **100%** | Put the map back to its normal size |
-| **Escape**, or **B** on an Xbox controller | Close the note editor, then the map window |
+| **Escape**, or **B** on an Xbox controller | Close the note editor, then the map window, then the party list |
 
 Pins are red when the note is hidden, blue when it's shown, and gold for a few seconds after you pick a note.
 
@@ -55,8 +55,9 @@ On the map of the zone you're in, a gold arrow shows where you are and which way
 | **Follow me** | Keep the map on your floor and centered on you as you move |
 | **Party** | Show party members as green dots (on by default) |
 | **Alliance** | Show alliance members as light blue dots (off by default) |
+| **Party locations** | Open a list of everyone in your party and alliance: their zone, map grid square (like `H-8`), X/Y/Z position, map floor, and how far they are from you. **Show** opens that zone's map at their spot |
 
-Hover over a dot or the arrow to see the name. Party and alliance members only show when they're close enough to be loaded on your screen, the same range in which you can see them in game.
+Under the buttons, the map shows your own coordinates as they change: your grid square, X, Y and Z, and which map you're on in zones with several. Hover over a dot or the arrow to see the name. Party and alliance members only show on the map, and with a position in the list, when they're close enough to be loaded on your screen, the same range in which you can see them in game.
 
 ## The notes manager
 
@@ -91,6 +92,7 @@ The note editor lets you:
 | `/mn size <8-48>` | Set the default note text size |
 | `/mn autoopen` | Turn "use this map instead of the game map" on or off |
 | `/mn me` / `/mn party` / `/mn alliance` | Turn the marker for you, your party or your alliance on or off |
+| `/mn partylist` (or `/mn pl`) | Open or close the party locations list |
 | `/mn follow` | Turn "Follow me" on or off |
 | `/mn where` | Print your position, floor and map spot (for troubleshooting a marker in the wrong place) |
 | `/mn menu` | Print the name of the open game menu (for troubleshooting) |
