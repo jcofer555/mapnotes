@@ -1,0 +1,98 @@
+# mapnotes
+
+An Ashita v4 addon for HorizonXI that lets you pin your own notes to zone maps.
+
+Each note is a pin on the zone's map. A note's text stays hidden until you click its pin, so the map stays clean. You can drag pins around, show or hide notes one at a time or all at once, and browse the map of any zone, not just the one you're in.
+
+## Installation
+
+1. Copy the `mapnotes` folder into your game's `addons` folder, so you have:
+   ```
+   HorizonXI\Game\addons\mapnotes\mapnotes.lua
+   HorizonXI\Game\addons\mapnotes\maps\*.jpg
+   ```
+2. In game, run `/addon load mapnotes`. To load it every time, add that line to your Ashita startup script.
+
+## Using the map
+
+Open the map in any of these ways:
+
+- Type `/mn map`.
+- Type the game's `/map` command. While "Use this map instead of the game map" is on, mapnotes opens its own map instead of the game's.
+- Open the game's map. mapnotes opens its own map next to it, and closes it again when the game's map closes.
+- Press a key you've bound with Ashita, for example `/bind F10 /mn map`.
+
+In the map window:
+
+| Action | What it does |
+| --- | --- |
+| Click a pin | Show or hide that note's text |
+| Hover a pin | Show the note's text as a tooltip |
+| Drag a pin | Move the note |
+| Right-click a pin, or click a note's text | Edit the note |
+| Double-click an empty spot on the map | Add a note there |
+| **Add note** button | Add a note near the middle of the map |
+| **Show all notes** / **Hide all notes** | Show or hide the text of every note in the zone |
+| Zone dropdown | Switch to any zone that has a map or notes. Type in the search box to filter the list |
+| Notes dropdown | Jump to a note. It switches to the note's floor, highlights it and shows its text |
+| Arrow buttons | Flip between floors in zones with more than one map |
+| Drag the window's edge or corner | Resize the map. The size is saved |
+| **Escape**, or **B** on an Xbox controller | Close the note editor, then the map window |
+
+Pins are red when the note is hidden, blue when it's shown, and gold for a few seconds after you pick a note.
+
+## The notes manager
+
+Type `/mn` to open the manager. In it you can:
+
+- Add a note in your current zone, or open the map.
+- Turn **Use this map instead of the game map** on or off.
+- Set the default text size for notes.
+- Pick a zone and see its notes in a list. Tick a note's checkbox to show it on the map, so you can show just some of them. Click a note's text to find it on the map, or use **Edit** and **Delete**.
+
+## Editing a note
+
+The note editor lets you:
+
+- Change the text (up to 512 characters, and it can span several lines).
+- Choose whether the note is shown on the map.
+- Choose which floor the note is on, for zones with more than one map.
+- Give the note its own text size.
+- Use **Find on map** to jump to the note, or **Delete note** to remove it.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `/mn` | Open or close the notes manager |
+| `/mn map` | Open or close the map for your current zone |
+| `/mn add [text]` | Add a note in your current zone. Without text, it opens the editor |
+| `/mn show` / `/mn hide` | Show or hide every note in your current zone |
+| `/mn size <8-48>` | Set the default note text size |
+| `/mn autoopen` | Turn "use this map instead of the game map" on or off |
+| `/mn menu` | Print the name of the open game menu (for troubleshooting) |
+
+`/mapnotes` works anywhere `/mn` does.
+
+## Map pictures
+
+The map pictures in `maps\` come from the [HorizonXI Wiki](https://horizonffxi.wiki/)'s interactive maps, which use the Remapster maps. There are 419 maps covering 138 zones.
+
+Files are named by zone ID:
+
+- `maps\<zone id>.jpg` for a zone with one map, for example `245.jpg` for Lower Jeuno.
+- `maps\<zone id>_1.jpg`, `_2.jpg` and so on for zones with several floors.
+- `maps\<zone name>.jpg` also works, for example `Lower Jeuno.jpg`.
+
+`.png`, `.bmp` and `.dds` work as well. To add or replace a map, drop a file with the right name into `maps\` and reopen the map window.
+
+## Saved data
+
+Notes and settings are saved per character by Ashita, in `HorizonXI\Game\config\addons\mapnotes\`. Each note keeps its text, its position on the map, its floor, whether it's shown, and its text size.
+
+Notes saved by version 1.x, which sat on top of the game's map, are moved onto the new maps automatically the first time you load version 2. They go on floor 1, so check that dungeon notes landed on the right floor.
+
+## Limits
+
+- An addon can't stop the game's own map from opening through the main menu or the game's map key. Typing `/map` and an Ashita `/bind` both open this map instead.
+- mapnotes can't tell which floor you're standing on, so the map opens on floor 1 unless you picked a note.

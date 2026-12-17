@@ -1,0 +1,975 @@
+addon.name      = 'mapnotes';
+addon.author    = 'jcofer555';
+addon.version   = '2.1';
+addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
+
+require 'common';
+local imgui    = require 'imgui';
+local settings = require 'settings';
+local chat     = require 'chat';
+local ffi      = require 'ffi';
+local d3d8     = require 'd3d8';
+
+---------------------------------------------------------------------------
+-- Constants
+---------------------------------------------------------------------------
+local min_size_int      = 8;
+local max_size_int      = 48;
+local max_text_int      = 512;
+local panel_flags_int   = bit.bor(ImGuiWindowFlags_AlwaysAutoResize, ImGuiWindowFlags_NoSavedSettings);
+local viewer_flags_int  = bit.bor(ImGuiWindowFlags_NoSavedSettings, ImGuiWindowFlags_NoScrollbar, ImGuiWindowFlags_NoScrollWithMouse);
+-- NoMove on the map area so dragging on it never drags the whole window.
+local canvas_flags_int  = bit.bor(ImGuiWindowFlags_NoScrollbar, ImGuiWindowFlags_NoScrollWithMouse, ImGuiWindowFlags_NoMove);
+local viewer_width_int  = 560;      -- starting width of the map window
+local pin_size_int      = 12;       -- pin diameter in pixels
+local highlight_secs    = 4;        -- how long a picked note stays highlighted
+local map_exts_arr      = { '.jpg', '.png', '.bmp', '.dds' };
+local max_floors_int    = 40;
+
+local pin_color_arr     = { 0.85, 0.15, 0.15, 1.0 };    -- note hidden
+local pin_shown_arr     = { 0.20, 0.45, 0.95, 1.0 };    -- note shown
+local pin_lit_arr       = { 1.00, 0.80, 0.10, 1.0 };    -- note just picked
+local bubble_bg_arr     = { 0.08, 0.08, 0.08, 0.88 };
+
+-- Signature used by several public addons to read the name of the open game menu.
+local menu_ptr_int = ashita.memory.find('FFXiMain.dll', 0, '8B480C85C974??8B510885D274??3B05', 16, 0);
+
+---------------------------------------------------------------------------
+-- Configuration
+---------------------------------------------------------------------------
+local default_settings_hash = T{
+    font_size   = 14,       -- note text size for notes without their own size
+    next_id     = 1,
+    -- zones[zone_id_str][note_id_str] = { text, mx, my, floor, shown, size }
+    -- mx/my are 0-1 across the map picture; floor is which map of the zone it is on.
+    zones       = T{ },
+    auto_open   = true,     -- open this map whenever the game's map opens
+    viewer_w    = nil,      -- map window size, remembered after you resize it
+    viewer_h    = nil,
+};
+
+local config_hash = settings.load(default_settings_hash);
+
+local state_hash = {
+    manager_open_bool   = { false },
+    view_zone_str       = nil,      -- zone listed in the manager; nil = follow the current zone
+    edit_hash           = nil,      -- { zone_str, id_str, buffer }
+    dirty_bool          = false,
+    viewer_open_bool    = { false },
+    viewer_zone_str     = nil,      -- zone shown in the map window
+    viewer_floor_int    = 1,        -- which of the zone's map pictures is shown
+    viewer_auto_bool    = false,    -- map window was opened by the game's map
+    map_was_open_bool   = false,
+    highlight_hash      = nil,      -- { zone_str, id_str, until_num } note to flash
+    drag_key_str        = nil,      -- pin being dragged
+    map_files_hash      = { },      -- map_files_hash[zone_str] = { path, ... } per floor
+    textures_hash       = { },      -- textures_hash[path_str] = { ptr, id, w, h } or false
+    map_zones_arr       = nil,      -- zone ids that have a map picture (found once)
+    zone_filter_arr     = { '' },   -- text typed in the map window's zone search
+};
+
+---------------------------------------------------------------------------
+-- Utilities
+---------------------------------------------------------------------------
+local function Log(message_str)
+    print(chat.header(addon.name):append(chat.message(message_str)));
+end
+
+local function Save()
+    settings.save();
+    state_hash.dirty_bool = false;
+end
+
+local function Clamp(value_num, low_num, high_num)
+    return math.max(low_num, math.min(high_num, value_num));
+end
+
+-- ImGui size/position calls return either two numbers or one { x, y } table depending on the build.
+local function GetPair(a, b)
+    if (type(a) == 'table') then return a.x or a[1], a.y or a[2]; end
+    return a, b;
+end
+
+local function GetMenuName()
+    if (menu_ptr_int == 0) then return ''; end
+    local sub_ptr_int = ashita.memory.read_uint32(menu_ptr_int);
+    if (sub_ptr_int == 0) then return ''; end
+    local sub_value_int = ashita.memory.read_uint32(sub_ptr_int);
+    if (sub_value_int == 0) then return ''; end
+    local header_int = ashita.memory.read_uint32(sub_value_int + 4);
+    if (header_int == 0) then return ''; end
+    local name_str = ashita.memory.read_string(header_int + 0x46, 16);
+    return (name_str:gsub('%z', ''));
+end
+
+local function IsMapOpen()
+    return GetMenuName():find('map', 1, true) ~= nil;
+end
+
+-- Returns nil while zoning or at character select.
+local function GetZone()
+    if (GetPlayerEntity() == nil) then return nil; end
+    local zone_int = AshitaCore:GetMemoryManager():GetParty():GetMemberZone(0);
+    if (zone_int == 0) then return nil; end
+    return tostring(zone_int);
+end
+
+local function GetZoneName(zone_str)
+    return AshitaCore:GetResourceManager():GetString('zones.names', tonumber(zone_str)) or ('Zone ' .. zone_str);
+end
+
+-- Older Ashita builds have SetWindowFontScale; newer ones size fonts with PushFont.
+local function PushTextSize(size_int)
+    if (imgui.SetWindowFontScale ~= nil) then
+        imgui.SetWindowFontScale(1);
+        imgui.SetWindowFontScale(size_int / imgui.GetFontSize());
+        return false;
+    end
+    imgui.PushFont(imgui.GetFont(), size_int);
+    return true;
+end
+
+local function PopTextSize(pushed_bool)
+    if (pushed_bool) then imgui.PopFont(); else imgui.SetWindowFontScale(1); end
+end
+
+-- Game window size; only used to convert notes saved by version 1.x.
+local function GetScreenSize()
+    local ok_bool, w_num, h_num = pcall(function ()
+        local config_mgr = AshitaCore:GetConfigurationManager();
+        return config_mgr:GetFloat('boot', 'ffxi.registry', '0001', 1024),
+               config_mgr:GetFloat('boot', 'ffxi.registry', '0002', 768);
+    end);
+    if (not ok_bool or w_num == nil or w_num <= 0 or h_num == nil or h_num <= 0) then
+        return 1024, 768;
+    end
+    return w_num, h_num;
+end
+
+local function IsHighlighted(zone_str, id_str)
+    local h_hash = state_hash.highlight_hash;
+    if (h_hash == nil) then return false; end
+    if (os.time() > h_hash.until_num) then
+        state_hash.highlight_hash = nil;
+        return false;
+    end
+    return h_hash.zone_str == zone_str and h_hash.id_str == id_str;
+end
+
+local function FileExists(path_str)
+    local file = io.open(path_str, 'rb');
+    if (file == nil) then return false; end
+    file:close();
+    return true;
+end
+
+local function FindFile(base_str)
+    for _, ext_str in ipairs(map_exts_arr) do
+        if (FileExists(base_str .. ext_str)) then return base_str .. ext_str; end
+    end
+    return nil;
+end
+
+-- Map pictures for a zone, one per floor, from the addon's maps folder:
+-- maps\<zone id>.jpg for a one-map zone, or maps\<zone id>_1.jpg, _2.jpg, ... for floors.
+-- maps\<zone name>.<ext> also works. Any of .png .jpg .bmp .dds.
+local function FindMapFiles(zone_str)
+    local cached_arr = state_hash.map_files_hash[zone_str];
+    if (cached_arr ~= nil) then return cached_arr; end
+
+    local dir_str   = addon.path .. 'maps\\';
+    local files_arr = { };
+    for _, name_str in ipairs({ zone_str, GetZoneName(zone_str) }) do
+        local path_str = FindFile(dir_str .. name_str);
+        if (path_str ~= nil) then
+            table.insert(files_arr, path_str);
+            break;
+        end
+    end
+    for floor_int = 1, max_floors_int do
+        local path_str = FindFile(('%s%s_%d'):fmt(dir_str, zone_str, floor_int));
+        if (path_str == nil) then break; end
+        table.insert(files_arr, path_str);
+    end
+
+    state_hash.map_files_hash[zone_str] = files_arr;
+    return files_arr;
+end
+
+-- Loads (once) a map picture. Returns { ptr, id, w, h } or nil.
+local function LoadTexture(path_str)
+    local cached = state_hash.textures_hash[path_str];
+    if (cached ~= nil) then return cached or nil; end
+    state_hash.textures_hash[path_str] = false;
+
+    local ok_bool, tex_hash = pcall(function ()
+        local ptr_arr = ffi.new('IDirect3DTexture8*[1]');
+        if (ffi.C.D3DXCreateTextureFromFileA(d3d8.get_device(), path_str, ptr_arr) ~= ffi.C.S_OK) then
+            return nil;
+        end
+        local tex_ptr = ffi.cast('IDirect3DTexture8*', ptr_arr[0]);
+        local res_int, desc = tex_ptr:GetLevelDesc(0);
+        local w_int = (res_int == ffi.C.S_OK and desc ~= nil) and desc.Width or 512;
+        local h_int = (res_int == ffi.C.S_OK and desc ~= nil) and desc.Height or 512;
+        return { ptr = tex_ptr, id = tonumber(ffi.cast('uint32_t', tex_ptr)), w = w_int, h = h_int };
+    end);
+
+    if (not ok_bool or tex_hash == nil) then
+        Log('Could not load map picture: ' .. path_str);
+        return nil;
+    end
+    state_hash.textures_hash[path_str] = tex_hash;
+    return tex_hash;
+end
+
+local function ReleaseTextures()
+    for _, tex_hash in pairs(state_hash.textures_hash) do
+        if (tex_hash) then pcall(function () tex_hash.ptr:Release(); end); end
+    end
+    state_hash.textures_hash = { };
+    state_hash.map_files_hash = { };
+    state_hash.map_zones_arr = nil;
+end
+
+-- Every zone id with at least one map picture. Looked up once, the first time it is needed.
+local function GetMapZones()
+    if (state_hash.map_zones_arr ~= nil) then return state_hash.map_zones_arr; end
+    local zones_arr = { };
+    for zone_int = 1, 300 do
+        local zone_str = tostring(zone_int);
+        if (#FindMapFiles(zone_str) > 0) then table.insert(zones_arr, zone_str); end
+    end
+    state_hash.map_zones_arr = zones_arr;
+    return zones_arr;
+end
+
+---------------------------------------------------------------------------
+-- Core Logic
+---------------------------------------------------------------------------
+local function GetNotes(zone_str)
+    return config_hash.zones[zone_str] or T{ };
+end
+
+local function GetSortedIds(notes_hash)
+    local ids_arr = { };
+    for id_str in pairs(notes_hash) do table.insert(ids_arr, id_str); end
+    table.sort(ids_arr, function (a, b) return tonumber(a) < tonumber(b); end);
+    return ids_arr;
+end
+
+-- Every zone that has at least one note, sorted by name.
+local function GetNotedZones()
+    local zones_arr = { };
+    for zone_str, notes_hash in pairs(config_hash.zones) do
+        if (next(notes_hash) ~= nil) then
+            table.insert(zones_arr, {
+                zone_str  = zone_str,
+                name_str  = GetZoneName(zone_str),
+                count_int = #GetSortedIds(notes_hash),
+            });
+        end
+    end
+    table.sort(zones_arr, function (a, b)
+        if (a.name_str == b.name_str) then return tonumber(a.zone_str) < tonumber(b.zone_str); end
+        return a.name_str < b.name_str;
+    end);
+    return zones_arr;
+end
+
+-- Version 1.x saved notes in screen pixels over the game's map. Place them on the
+-- map picture using the same layout the 1.x viewer drew it with.
+local function MigrateNotes()
+    local screen_w, screen_h = GetScreenSize();
+    local pic_size = screen_h * (config_hash.map_scale or 0.85);
+    local pic_x = (screen_w - pic_size) / 2 + (config_hash.map_x or 0);
+    local pic_y = (screen_h - pic_size) / 2 + (config_hash.map_y or 0);
+    local changed_bool = false;
+
+    for _, notes_hash in pairs(config_hash.zones) do
+        for _, note_hash in pairs(notes_hash) do
+            if (note_hash.mx == nil or note_hash.my == nil) then
+                note_hash.mx = Clamp(((note_hash.x or 0) - pic_x) / pic_size, 0, 1);
+                note_hash.my = Clamp(((note_hash.y or 0) - pic_y) / pic_size, 0, 1);
+                note_hash.x, note_hash.y = nil, nil;
+                changed_bool = true;
+            end
+            if (note_hash.floor == nil) then note_hash.floor = 1; changed_bool = true; end
+            if (note_hash.shown == nil) then note_hash.shown = false; changed_bool = true; end
+            if (note_hash.size == nil) then note_hash.size = 0; changed_bool = true; end
+        end
+    end
+    if (changed_bool) then Save(); end
+end
+
+local function OpenEditor(zone_str, id_str)
+    local note_hash = GetNotes(zone_str)[id_str];
+    if (note_hash == nil) then return; end
+    state_hash.edit_hash = { zone_str = zone_str, id_str = id_str, buffer = { note_hash.text } };
+end
+
+local function OpenViewer(zone_str, floor_int)
+    if (zone_str == nil) then return; end
+    -- Look for map pictures again in case some were added since the last try.
+    state_hash.map_files_hash[zone_str] = nil;
+    if (floor_int ~= nil) then
+        state_hash.viewer_floor_int = floor_int;
+    elseif (state_hash.viewer_zone_str ~= zone_str) then
+        state_hash.viewer_floor_int = 1;
+    end
+    state_hash.viewer_zone_str     = zone_str;
+    state_hash.viewer_open_bool[1] = true;
+    state_hash.viewer_auto_bool    = false;
+end
+
+-- Adds a note. Defaults: the current zone, the floor the map window shows, near the map center.
+local function AddNote(text_str, zone_str, floor_int, mx_num, my_num)
+    zone_str = zone_str or GetZone();
+    if (zone_str == nil) then
+        Log('Cannot add a note right now.');
+        return;
+    end
+    if (floor_int == nil) then
+        floor_int = (state_hash.viewer_zone_str == zone_str) and state_hash.viewer_floor_int or 1;
+    end
+
+    config_hash.zones[zone_str] = config_hash.zones[zone_str] or T{ };
+
+    local id_str     = tostring(config_hash.next_id);
+    local offset_num = (config_hash.next_id % 8) * 0.03;
+    config_hash.next_id = config_hash.next_id + 1;
+    config_hash.zones[zone_str][id_str] = T{
+        text  = text_str or 'New note',
+        mx    = mx_num or (0.4 + offset_num),
+        my    = my_num or (0.4 + offset_num),
+        floor = floor_int,
+        shown = true,       -- a new note starts open so you can see where it went
+        size  = 0,          -- 0 = use the global size
+    };
+    Save();
+
+    OpenViewer(zone_str, floor_int);
+    if (text_str == nil) then OpenEditor(zone_str, id_str); end
+end
+
+local function DeleteNote(zone_str, id_str)
+    if (config_hash.zones[zone_str] == nil) then return; end
+    config_hash.zones[zone_str][id_str] = nil;
+    local edit_hash = state_hash.edit_hash;
+    if (edit_hash ~= nil and edit_hash.zone_str == zone_str and edit_hash.id_str == id_str) then
+        state_hash.edit_hash = nil;
+    end
+    Save();
+end
+
+-- Shows or hides the text of every note in a zone (the pins always show).
+local function SetZoneShown(zone_str, shown_bool)
+    if (zone_str == nil) then return; end
+    for _, note_hash in pairs(GetNotes(zone_str)) do note_hash.shown = shown_bool; end
+    Save();
+end
+
+local function SetFontSize(size_int)
+    config_hash.font_size = Clamp(math.floor(size_int), min_size_int, max_size_int);
+    Save();
+end
+
+-- Opens a zone's map, optionally jumping to one note's floor and flashing it.
+local function ShowZoneMap(zone_str, id_str)
+    if (zone_str == nil) then return; end
+    local note_hash = id_str ~= nil and GetNotes(zone_str)[id_str] or nil;
+    if (note_hash ~= nil) then
+        state_hash.highlight_hash = { zone_str = zone_str, id_str = id_str, until_num = os.time() + highlight_secs };
+        OpenViewer(zone_str, note_hash.floor or 1);
+    else
+        OpenViewer(zone_str);
+    end
+end
+
+---------------------------------------------------------------------------
+-- Windows
+---------------------------------------------------------------------------
+local function DrawEditor()
+    local edit_hash = state_hash.edit_hash;
+    if (edit_hash == nil) then return; end
+    local note_hash = GetNotes(edit_hash.zone_str)[edit_hash.id_str];
+    if (note_hash == nil) then
+        state_hash.edit_hash = nil;
+        return;
+    end
+
+    local open_bool   = { true };
+    local done_bool   = false;
+    local delete_bool = false;
+    local show_bool   = false;
+
+    if (imgui.Begin('Edit Note##mapnotes_edit', open_bool, panel_flags_int)) then
+        imgui.TextUnformatted(GetZoneName(edit_hash.zone_str));
+
+        if (imgui.InputTextMultiline('##text', edit_hash.buffer, max_text_int, { 320, 100 })) then
+            note_hash.text = edit_hash.buffer[1];
+            state_hash.dirty_bool = true;
+        end
+
+        local shown_arr = { note_hash.shown == true };
+        if (imgui.Checkbox('Show this note on the map', shown_arr)) then
+            note_hash.shown = shown_arr[1];
+            state_hash.dirty_bool = true;
+        end
+
+        -- Zones with several maps: pick which one the pin is on.
+        local floors_int = #FindMapFiles(edit_hash.zone_str);
+        if (floors_int > 1) then
+            local floor_arr = { Clamp(note_hash.floor or 1, 1, floors_int) };
+            if (imgui.SliderInt('Map', floor_arr, 1, floors_int)) then
+                note_hash.floor = floor_arr[1];
+                state_hash.dirty_bool = true;
+            end
+        end
+
+        local own_size_bool = { note_hash.size > 0 };
+        if (imgui.Checkbox('Custom size for this note', own_size_bool)) then
+            note_hash.size = own_size_bool[1] and config_hash.font_size or 0;
+            state_hash.dirty_bool = true;
+        end
+        if (note_hash.size > 0) then
+            local size_arr = { note_hash.size };
+            if (imgui.SliderInt('Size', size_arr, min_size_int, max_size_int)) then
+                note_hash.size = Clamp(size_arr[1], min_size_int, max_size_int);
+                state_hash.dirty_bool = true;
+            end
+        end
+
+        done_bool = imgui.Button('Done');
+        imgui.SameLine();
+        show_bool = imgui.Button('Find on map');
+        imgui.SameLine();
+        delete_bool = imgui.Button('Delete note');
+    end
+    imgui.End();
+
+    if (show_bool) then ShowZoneMap(edit_hash.zone_str, edit_hash.id_str); end
+    if (delete_bool) then
+        DeleteNote(edit_hash.zone_str, edit_hash.id_str);
+    elseif (done_bool or not open_bool[1]) then
+        state_hash.edit_hash = nil;
+        Save();
+    end
+end
+
+-- A round pin. Returns true when it is clicked (released over it).
+local function DrawPin(id_str, note_hash, x_num, y_num, lit_bool)
+    local half_num = pin_size_int / 2;
+    local color_arr = lit_bool and pin_lit_arr or (note_hash.shown and pin_shown_arr or pin_color_arr);
+
+    imgui.SetCursorScreenPos({ x_num - half_num, y_num - half_num });
+    imgui.PushStyleColor(ImGuiCol_Button, color_arr);
+    imgui.PushStyleColor(ImGuiCol_ButtonHovered, pin_lit_arr);
+    imgui.PushStyleColor(ImGuiCol_ButtonActive, pin_lit_arr);
+    imgui.PushStyleVar(ImGuiStyleVar_FrameRounding, half_num);
+    local clicked_bool = imgui.Button('##mapnotes_pin_' .. id_str, { pin_size_int, pin_size_int });
+    imgui.PopStyleVar(1);
+    imgui.PopStyleColor(3);
+    return clicked_bool;
+end
+
+-- The note's text next to its pin. Returns true when clicked.
+local function DrawBubble(id_str, note_hash, x_num, y_num, lit_bool)
+    local text_str = note_hash.text ~= '' and note_hash.text or '(empty)';
+    imgui.SetCursorScreenPos({ x_num + pin_size_int / 2 + 3, y_num - pin_size_int / 2 });
+    imgui.PushStyleColor(ImGuiCol_Button, lit_bool and { 0.55, 0.42, 0.05, 0.95 } or bubble_bg_arr);
+    imgui.PushStyleColor(ImGuiCol_ButtonHovered, { 0.25, 0.25, 0.25, 0.95 });
+    imgui.PushStyleColor(ImGuiCol_ButtonActive, { 0.25, 0.25, 0.25, 0.95 });
+    local pushed_bool  = PushTextSize(note_hash.size > 0 and note_hash.size or config_hash.font_size);
+    local clicked_bool = imgui.Button(text_str .. '##mapnotes_bubble_' .. id_str);
+    PopTextSize(pushed_bool);
+    imgui.PopStyleColor(3);
+    if (imgui.IsItemHovered()) then imgui.SetTooltip('Click to edit'); end
+    return clicked_bool;
+end
+
+-- Zone dropdown in the map window: every zone with a map or notes, with a search box.
+-- Returns the zone picked this frame, or nil.
+local function DrawViewerZonePicker(zone_str)
+    local picked_str = nil;
+    imgui.PushItemWidth(230);
+    if (imgui.BeginCombo('##mapnotes_viewer_zone', GetZoneName(zone_str))) then
+        imgui.InputText('Search##mapnotes_zone_filter', state_hash.zone_filter_arr, 64);
+        local filter_str = (state_hash.zone_filter_arr[1] or ''):lower();
+
+        -- Zones with a map picture, plus any zone that has notes, plus where you are.
+        local current_str = GetZone();
+        local seen_hash, list_arr = { }, { };
+        local function Offer(z_str)
+            if (z_str == nil or seen_hash[z_str]) then return; end
+            seen_hash[z_str] = true;
+            table.insert(list_arr, { zone_str = z_str, name_str = GetZoneName(z_str) });
+        end
+        Offer(current_str);
+        for _, z_str in ipairs(GetMapZones()) do Offer(z_str); end
+        for z_str, notes_hash in pairs(config_hash.zones) do
+            if (next(notes_hash) ~= nil) then Offer(z_str); end
+        end
+        table.sort(list_arr, function (a, b)
+            if (a.zone_str == current_str) then return b.zone_str ~= current_str; end
+            if (b.zone_str == current_str) then return false; end
+            if (a.name_str == b.name_str) then return tonumber(a.zone_str) < tonumber(b.zone_str); end
+            return a.name_str < b.name_str;
+        end);
+
+        for _, item_hash in ipairs(list_arr) do
+            if (filter_str == '' or item_hash.name_str:lower():find(filter_str, 1, true) ~= nil) then
+                local count_int = #GetSortedIds(GetNotes(item_hash.zone_str));
+                local label_str = item_hash.name_str;
+                if (count_int > 0) then label_str = ('%s (%d)'):fmt(label_str, count_int); end
+                if (item_hash.zone_str == current_str) then label_str = label_str .. ' - you are here'; end
+                if (imgui.Selectable(label_str .. '##mapnotes_vz_' .. item_hash.zone_str, item_hash.zone_str == zone_str)) then
+                    picked_str = item_hash.zone_str;
+                end
+            end
+        end
+        imgui.EndCombo();
+    end
+    imgui.PopItemWidth();
+    return picked_str;
+end
+
+-- Notes dropdown in the map window. Returns the note picked this frame, or nil.
+local function DrawViewerNotePicker(zone_str, floors_int)
+    local notes_hash = GetNotes(zone_str);
+    local ids_arr = GetSortedIds(notes_hash);
+    if (#ids_arr == 0) then return nil; end
+
+    local picked_str = nil;
+    imgui.PushItemWidth(230);
+    if (imgui.BeginCombo('##mapnotes_viewer_notes', ('Notes (%d)'):fmt(#ids_arr))) then
+        for _, id_str in ipairs(ids_arr) do
+            local note_hash = notes_hash[id_str];
+            local text_str = (note_hash.text:gsub('%s+', ' '):sub(1, 40));
+            if (text_str == '') then text_str = '(empty)'; end
+            if (floors_int > 1) then text_str = ('%s  [map %d]'):fmt(text_str, note_hash.floor or 1); end
+            if (imgui.Selectable(text_str .. '##mapnotes_vn_' .. id_str, IsHighlighted(zone_str, id_str))) then
+                picked_str = id_str;
+            end
+        end
+        imgui.EndCombo();
+    end
+    imgui.PopItemWidth();
+    return picked_str;
+end
+
+-- The map window: any zone's map picture with a pin per note.
+local function DrawViewer()
+    if (not state_hash.viewer_open_bool[1]) then return; end
+    local zone_str = state_hash.viewer_zone_str;
+    if (zone_str == nil) then
+        state_hash.viewer_open_bool[1] = false;
+        return;
+    end
+
+    local edit_str      = nil;     -- note to open in the editor after drawing
+    local new_zone_str  = nil;     -- zone picked from the dropdown
+    local picked_id_str = nil;     -- note picked from the dropdown
+    local add_hash  = nil;     -- { mx, my } for a note added by double-click
+
+    -- Resizable: drag any edge or corner. The size is saved for next time.
+    imgui.SetNextWindowSize({ config_hash.viewer_w or viewer_width_int, config_hash.viewer_h or (viewer_width_int + 70) }, ImGuiCond_Appearing);
+    if (imgui.SetNextWindowSizeConstraints ~= nil) then
+        imgui.SetNextWindowSizeConstraints({ 220, 240 }, { 4096, 4096 });
+    end
+
+    if (imgui.Begin('Zone Map##mapnotes_viewer', state_hash.viewer_open_bool, viewer_flags_int)) then
+        local win_w, win_h = GetPair(imgui.GetWindowSize());
+        if (win_w ~= nil and (win_w ~= config_hash.viewer_w or win_h ~= config_hash.viewer_h)) then
+            config_hash.viewer_w, config_hash.viewer_h = win_w, win_h;
+            state_hash.dirty_bool = true;
+        end
+
+        local files_arr = FindMapFiles(zone_str);
+
+        -- Switch zones, or jump to one of this zone's notes.
+        new_zone_str = DrawViewerZonePicker(zone_str);
+        imgui.SameLine();
+        picked_id_str = DrawViewerNotePicker(zone_str, #files_arr);
+        imgui.SameLine();
+        imgui.TextDisabled('(?)');
+        if (imgui.IsItemHovered()) then
+            imgui.SetTooltip('Click a pin to show or hide its note.\nDrag a pin to move it.\nRight-click a pin or click a note to edit it.\nDouble-click the map to add a note there.');
+        end
+
+        local floor_int = Clamp(state_hash.viewer_floor_int, 1, math.max(#files_arr, 1));
+        state_hash.viewer_floor_int = floor_int;
+
+        if (imgui.Button('Add note')) then AddNote(nil, zone_str, floor_int); end
+        imgui.SameLine();
+        if (imgui.Button('Show all notes')) then SetZoneShown(zone_str, true); end
+        imgui.SameLine();
+        if (imgui.Button('Hide all notes')) then SetZoneShown(zone_str, false); end
+
+        -- Zones with several maps (floors) get arrows to flip between them.
+        if (#files_arr > 1) then
+            if (imgui.ArrowButton('##mapnotes_floor_prev', ImGuiDir_Left)) then
+                state_hash.viewer_floor_int = floor_int > 1 and floor_int - 1 or #files_arr;
+            end
+            imgui.SameLine();
+            imgui.TextUnformatted(('Map %d of %d'):fmt(floor_int, #files_arr));
+            imgui.SameLine();
+            if (imgui.ArrowButton('##mapnotes_floor_next', ImGuiDir_Right)) then
+                state_hash.viewer_floor_int = floor_int < #files_arr and floor_int + 1 or 1;
+            end
+        end
+
+        local tex_hash = files_arr[floor_int] ~= nil and LoadTexture(files_arr[floor_int]) or nil;
+        if (#files_arr == 0) then
+            imgui.TextDisabled(('No map picture. Put one at maps\\%s.jpg in the addon folder.'):fmt(zone_str));
+        end
+
+        -- The map is square and fills as much of the window as it can.
+        local avail_w, avail_h = GetPair(imgui.GetContentRegionAvail());
+        local side_num = math.floor(math.max(math.min(avail_w or viewer_width_int, avail_h or viewer_width_int), 100));
+
+        -- Newer ImGui takes child flags here; older builds take a border bool.
+        local border_arg = ImGuiChildFlags_Borders or ImGuiChildFlags_Border or true;
+        if (imgui.BeginChild('##mapnotes_canvas', { side_num, side_num }, border_arg, canvas_flags_int)) then
+            local origin_x, origin_y = GetPair(imgui.GetCursorScreenPos());
+
+            if (tex_hash ~= nil) then
+                imgui.SetCursorScreenPos({ origin_x, origin_y });
+                imgui.Image(tex_hash.id, { side_num, side_num });
+            end
+
+            -- Only the notes on the map being shown.
+            local notes_hash = GetNotes(zone_str);
+            local ids_arr = { };
+            for _, id_str in ipairs(GetSortedIds(notes_hash)) do
+                local note_floor_int = notes_hash[id_str].floor or 1;
+                if (#files_arr <= 1 or note_floor_int == floor_int) then table.insert(ids_arr, id_str); end
+            end
+
+            -- Note text first, pins after so pins stay on top.
+            for _, id_str in ipairs(ids_arr) do
+                local note_hash = notes_hash[id_str];
+                local lit_bool  = IsHighlighted(zone_str, id_str);
+                if (note_hash.shown or lit_bool) then
+                    local x_num = origin_x + note_hash.mx * side_num;
+                    local y_num = origin_y + note_hash.my * side_num;
+                    if (DrawBubble(id_str, note_hash, x_num, y_num, lit_bool)) then edit_str = id_str; end
+                end
+            end
+
+            for _, id_str in ipairs(ids_arr) do
+                local note_hash = notes_hash[id_str];
+                local key_str   = zone_str .. ':' .. id_str;
+                local x_num = origin_x + note_hash.mx * side_num;
+                local y_num = origin_y + note_hash.my * side_num;
+                local clicked_bool = DrawPin(id_str, note_hash, x_num, y_num, IsHighlighted(zone_str, id_str));
+
+                -- Dragging a pin moves the note.
+                if (imgui.IsItemActive() and imgui.IsMouseDragging(0, 3)) then
+                    state_hash.drag_key_str = key_str;
+                    local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
+                    note_hash.mx = Clamp((mouse_x - origin_x) / side_num, 0, 1);
+                    note_hash.my = Clamp((mouse_y - origin_y) / side_num, 0, 1);
+                    state_hash.dirty_bool = true;
+                end
+
+                if (clicked_bool) then
+                    if (state_hash.drag_key_str == key_str) then
+                        state_hash.drag_key_str = nil;      -- end of a drag, not a click
+                    else
+                        note_hash.shown = not note_hash.shown;
+                        state_hash.dirty_bool = true;
+                    end
+                end
+
+                if (imgui.IsItemHovered()) then
+                    if (imgui.IsMouseClicked(1)) then edit_str = id_str; end
+                    if (state_hash.drag_key_str == nil and not note_hash.shown) then
+                        imgui.SetTooltip(note_hash.text ~= '' and note_hash.text or '(empty)');
+                    end
+                end
+            end
+
+            -- Double-click empty map to drop a new note there.
+            local any_hovered_bool = imgui.IsAnyItemHovered ~= nil and imgui.IsAnyItemHovered() or false;
+            if (imgui.IsWindowHovered() and not any_hovered_bool and imgui.IsMouseDoubleClicked(0)) then
+                local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
+                add_hash = {
+                    mx = Clamp((mouse_x - origin_x) / side_num, 0, 1),
+                    my = Clamp((mouse_y - origin_y) / side_num, 0, 1),
+                };
+            end
+        end
+        imgui.EndChild();
+    end
+    imgui.End();
+
+    if (not imgui.IsMouseDown(0)) then state_hash.drag_key_str = nil; end
+    if (new_zone_str ~= nil) then OpenViewer(new_zone_str); end
+    if (picked_id_str ~= nil) then
+        local note_hash = GetNotes(zone_str)[picked_id_str];
+        if (note_hash ~= nil) then
+            note_hash.shown = true;     -- picked notes stay open; click the pin to hide again
+            state_hash.dirty_bool = true;
+            ShowZoneMap(zone_str, picked_id_str);
+        end
+    end
+    if (edit_str ~= nil) then OpenEditor(zone_str, edit_str); end
+    if (add_hash ~= nil) then AddNote(nil, zone_str, state_hash.viewer_floor_int, add_hash.mx, add_hash.my); end
+end
+
+-- Dropdown of zones with notes. Returns the zone to list, or nil if there is none.
+local function DrawZonePicker()
+    local current_str = GetZone();
+
+    -- Fall back to the current zone once the picked zone has no notes left.
+    if (state_hash.view_zone_str ~= nil and next(GetNotes(state_hash.view_zone_str)) == nil) then
+        state_hash.view_zone_str = nil;
+    end
+
+    local zone_str    = state_hash.view_zone_str or current_str;
+    local preview_str = zone_str ~= nil and GetZoneName(zone_str) or 'Select a zone';
+
+    if (imgui.BeginCombo('Zone##mapnotes_zone', preview_str)) then
+        -- The current zone is always offered first, even with no notes.
+        if (current_str ~= nil) then
+            local label_str = ('%s (current)##zone_current'):fmt(GetZoneName(current_str));
+            if (imgui.Selectable(label_str, zone_str == current_str)) then
+                state_hash.view_zone_str = nil;
+            end
+        end
+
+        for _, zone_hash in ipairs(GetNotedZones()) do
+            if (zone_hash.zone_str ~= current_str) then
+                local label_str = ('%s (%d)##zone_%s'):fmt(zone_hash.name_str, zone_hash.count_int, zone_hash.zone_str);
+                if (imgui.Selectable(label_str, zone_str == zone_hash.zone_str)) then
+                    state_hash.view_zone_str = zone_hash.zone_str;
+                end
+            end
+        end
+        imgui.EndCombo();
+    end
+
+    return state_hash.view_zone_str or current_str;
+end
+
+local function DrawManager()
+    if (not state_hash.manager_open_bool[1]) then return; end
+
+    if (imgui.Begin('Map Notes##mapnotes_manager', state_hash.manager_open_bool, panel_flags_int)) then
+        if (imgui.Button('Add note')) then AddNote(); end
+        imgui.SameLine();
+        if (imgui.Button('Open map')) then ShowZoneMap(GetZone()); end
+
+        local auto_arr = { config_hash.auto_open };
+        if (imgui.Checkbox('Use this map instead of the game map', auto_arr)) then
+            config_hash.auto_open = auto_arr[1];
+            Save();
+        end
+
+        local size_arr = { config_hash.font_size };
+        if (imgui.SliderInt('Text size', size_arr, min_size_int, max_size_int)) then
+            config_hash.font_size = Clamp(size_arr[1], min_size_int, max_size_int);
+            state_hash.dirty_bool = true;
+        end
+
+        imgui.Separator();
+        local zone_str = DrawZonePicker();
+        if (zone_str ~= nil) then
+            imgui.SameLine();
+            if (imgui.Button('View##mapnotes_view_zone')) then ShowZoneMap(zone_str); end
+
+            local notes_hash = GetNotes(zone_str);
+            local ids_arr    = GetSortedIds(notes_hash);
+            if (#ids_arr == 0) then
+                imgui.TextUnformatted('No notes in this zone yet.');
+            else
+                if (imgui.Button('Show all##mapnotes_show_all')) then SetZoneShown(zone_str, true); end
+                imgui.SameLine();
+                if (imgui.Button('Hide all##mapnotes_hide_all')) then SetZoneShown(zone_str, false); end
+                imgui.SameLine();
+                imgui.TextDisabled('(tick a note to show it on the map)');
+            end
+
+            for _, id_str in ipairs(ids_arr) do
+                local note_hash = notes_hash[id_str];
+                local shown_arr = { note_hash.shown == true };
+                if (imgui.Checkbox('##mapnotes_shown_' .. id_str, shown_arr)) then
+                    note_hash.shown = shown_arr[1];
+                    state_hash.dirty_bool = true;
+                end
+                if (imgui.IsItemHovered()) then imgui.SetTooltip('Show this note on the map'); end
+                imgui.SameLine();
+                local edit_bool = imgui.Button('Edit##' .. id_str);
+                imgui.SameLine();
+                local delete_bool = imgui.Button('Delete##' .. id_str);
+                imgui.SameLine();
+                local text_str = (note_hash.text:gsub('%s+', ' '):sub(1, 40));
+                if (text_str == '') then text_str = '(empty)'; end
+                local view_bool = imgui.Selectable(text_str .. '##mapnotes_goto_' .. id_str, IsHighlighted(zone_str, id_str));
+                if (imgui.IsItemHovered()) then imgui.SetTooltip('Click to find this note on its map'); end
+
+                if (view_bool) then ShowZoneMap(zone_str, id_str); end
+                if (edit_bool) then OpenEditor(zone_str, id_str); end
+                if (delete_bool) then DeleteNote(zone_str, id_str); end
+            end
+        end
+    end
+    imgui.End();
+end
+
+-- Opens the map window for the current zone when the game's map opens,
+-- and closes it again when the game's map closes (if it opened that way).
+local function FollowGameMap()
+    if (menu_ptr_int == 0) then return; end
+    local open_bool = IsMapOpen();
+    if (config_hash.auto_open and open_bool and not state_hash.map_was_open_bool) then
+        if (not state_hash.viewer_open_bool[1]) then
+            local zone_str = GetZone();
+            if (zone_str ~= nil) then
+                OpenViewer(zone_str);
+                state_hash.viewer_auto_bool = true;
+            end
+        end
+    elseif (not open_bool and state_hash.map_was_open_bool and state_hash.viewer_auto_bool) then
+        state_hash.viewer_open_bool[1] = false;
+        state_hash.viewer_auto_bool = false;
+    end
+    state_hash.map_was_open_bool = open_bool;
+end
+
+local function ShowHelp()
+    Log('/mn                - open or close the notes manager');
+    Log('/mn map            - open or close the map for this zone (the game\'s /map does too)');
+    Log('/mn add [text]     - add a note in this zone');
+    Log('/mn show|hide      - show or hide every note in this zone');
+    Log('/mn size <8-48>    - set the note text size');
+    Log('/mn autoopen       - toggle using this map instead of the game map');
+    Log('/mn menu           - print the open menu name (troubleshooting)');
+end
+
+---------------------------------------------------------------------------
+-- Entry Point
+---------------------------------------------------------------------------
+MigrateNotes();
+
+settings.register('settings', 'settings_update', function (new_hash)
+    if (new_hash ~= nil) then
+        config_hash = new_hash;
+        state_hash.view_zone_str = nil;
+        state_hash.edit_hash = nil;
+        state_hash.dirty_bool = false;
+        MigrateNotes();
+    end
+end);
+
+ashita.events.register('command', 'mapnotes_command_cb', function (e)
+    local args_arr = e.command:args();
+
+    -- The game's /map command opens this map instead (turn off with /mn autoopen).
+    if (config_hash.auto_open and #args_arr == 1 and args_arr[1]:lower() == '/map') then
+        e.blocked = true;
+        local zone_str = GetZone();
+        if (state_hash.viewer_open_bool[1] and state_hash.viewer_zone_str == zone_str) then
+            state_hash.viewer_open_bool[1] = false;
+        else
+            ShowZoneMap(zone_str);
+        end
+        return;
+    end
+
+    if (#args_arr == 0 or not args_arr[1]:any('/mapnotes', '/mn')) then return; end
+    e.blocked = true;
+
+    local action_str = (args_arr[2] or ''):lower();
+
+    if (action_str == '') then
+        state_hash.manager_open_bool[1] = not state_hash.manager_open_bool[1];
+        state_hash.view_zone_str = nil;     -- always open on the current zone
+    elseif (action_str == 'map' or action_str == 'view') then
+        if (state_hash.viewer_open_bool[1] and state_hash.viewer_zone_str == GetZone()) then
+            state_hash.viewer_open_bool[1] = false;
+        else
+            ShowZoneMap(GetZone());
+        end
+    elseif (action_str == 'add') then
+        local text_str = #args_arr > 2 and table.concat(args_arr, ' ', 3) or nil;
+        AddNote(text_str);
+    elseif (action_str == 'show' or action_str == 'on') then
+        SetZoneShown(GetZone(), true);
+    elseif (action_str == 'hide' or action_str == 'off') then
+        SetZoneShown(GetZone(), false);
+    elseif (action_str == 'size' and tonumber(args_arr[3]) ~= nil) then
+        SetFontSize(tonumber(args_arr[3]));
+    elseif (action_str == 'autoopen') then
+        config_hash.auto_open = not config_hash.auto_open;
+        Save();
+        Log('Use this map instead of the game map: ' .. tostring(config_hash.auto_open));
+    elseif (action_str == 'menu') then
+        Log(('Open menu: "%s"'):fmt(GetMenuName()));
+    else
+        ShowHelp();
+    end
+end);
+
+-- Escape on the keyboard, or B on an Xbox controller, closes the note editor and
+-- then the map window, like the game's own windows. Returns true if the press
+-- should be kept from the game.
+local function CloseTopWindow()
+    if (state_hash.edit_hash ~= nil) then
+        state_hash.edit_hash = nil;
+        Save();
+        return true;
+    end
+    if (state_hash.viewer_open_bool[1]) then
+        state_hash.viewer_open_bool[1] = false;
+        state_hash.viewer_auto_bool = false;
+        -- If the game's map is open too, let the press reach the game so it closes as well.
+        return not (menu_ptr_int ~= 0 and IsMapOpen());
+    end
+    return false;
+end
+
+local function AnyWindowOpen()
+    return state_hash.edit_hash ~= nil or state_hash.viewer_open_bool[1];
+end
+
+local vk_escape_int  = 0x1B;
+ashita.events.register('key', 'mapnotes_key_cb', function (e)
+    if (e.wparam ~= vk_escape_int) then return; end
+    if (bit.band(e.lparam, 0x80000000) ~= 0) then return; end     -- key up
+    if (bit.band(e.lparam, 0x40000000) ~= 0) then                 -- held key repeating
+        if (AnyWindowOpen()) then e.blocked = true; end
+        return;
+    end
+    if (CloseTopWindow()) then e.blocked = true; end
+end);
+
+-- XInput button 13 is B on Xbox controllers (same numbering tCrossBar uses).
+local xinput_b_int = 13;
+ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
+    if (e.button ~= xinput_b_int) then return; end
+    if (e.state ~= 1) then
+        -- Swallow the release too if we swallowed the press.
+        if (state_hash.b_blocked_bool) then e.blocked = true; state_hash.b_blocked_bool = false; end
+        return;
+    end
+    if (CloseTopWindow()) then
+        e.blocked = true;
+        state_hash.b_blocked_bool = true;
+    end
+end);
+
+ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
+    FollowGameMap();
+    DrawManager();
+    DrawViewer();
+    DrawEditor();
+
+    -- Write to disk once the mouse is released, not on every frame of a drag.
+    if (state_hash.dirty_bool and not imgui.IsMouseDown(0)) then Save(); end
+end);
+
+ashita.events.register('unload', 'mapnotes_unload_cb', function ()
+    ReleaseTextures();
+    Save();
+end);
