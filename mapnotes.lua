@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.8';
+addon.version   = '2.9';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -90,6 +90,10 @@ local state_hash = {
     center_me_bool      = false,    -- scroll the map to you on the next frame
     center_spot_hash    = nil,      -- { zone_str, pic, mx, my } spot to scroll to on the next frame
     party_open_bool     = { false },-- party locations window
+    search_open_bool    = { false },-- note search window
+    search_text_arr     = { '' },
+    search_kind_str     = 'all',    -- all | mine | expcamps | coffers
+    search_here_bool    = { false },-- only the zone shown in the map window
     flash_hash          = nil,      -- { name, until_num } member whose marker flashes on the map
 };
 
@@ -1047,17 +1051,29 @@ end
 -- A round pin. Returns true when it is clicked (released over it).
 local function DrawPin(id_str, note_hash, x_num, y_num, lit_bool)
     local half_num = pin_size_int / 2;
-    local hidden_color_arr = guide_color_hash[note_hash.guide or ''] or pin_color_arr;
-    local color_arr = lit_bool and pin_lit_arr or (note_hash.shown and pin_shown_arr or hidden_color_arr);
+    -- Your notes: round, red or blue. EXP camps: round, green. Coffer spots: square, orange.
+    -- Wiki pins keep their color; a white ring means the note is open.
+    local guide_color_arr = guide_color_hash[note_hash.guide or ''];
+    local color_arr;
+    if (lit_bool) then
+        color_arr = pin_lit_arr;
+    elseif (guide_color_arr ~= nil) then
+        color_arr = guide_color_arr;
+    else
+        color_arr = note_hash.shown and pin_shown_arr or pin_color_arr;
+    end
+    local ring_bool = guide_color_arr ~= nil and note_hash.shown;
 
     imgui.SetCursorScreenPos({ x_num - half_num, y_num - half_num });
     imgui.PushStyleColor(ImGuiCol_Button, color_arr);
     imgui.PushStyleColor(ImGuiCol_ButtonHovered, pin_lit_arr);
     imgui.PushStyleColor(ImGuiCol_ButtonActive, pin_lit_arr);
-    imgui.PushStyleVar(ImGuiStyleVar_FrameRounding, half_num);
+    imgui.PushStyleColor(ImGuiCol_Border, { 1, 1, 1, 1 });
+    imgui.PushStyleVar(ImGuiStyleVar_FrameRounding, note_hash.guide == 'coffers' and 0 or half_num);
+    imgui.PushStyleVar(ImGuiStyleVar_FrameBorderSize, ring_bool and 2 or 0);
     local clicked_bool = imgui.Button('##mapnotes_pin_' .. id_str, { pin_size_int, pin_size_int });
-    imgui.PopStyleVar(1);
-    imgui.PopStyleColor(3);
+    imgui.PopStyleVar(2);
+    imgui.PopStyleColor(4);
     return clicked_bool;
 end
 
@@ -1250,6 +1266,9 @@ local function DrawViewer()
 
         if (imgui.Button('Add note')) then AddNote(nil, zone_str, floor_int); end
         imgui.SameLine();
+        if (imgui.Button('Search##mapnotes_viewer_search')) then state_hash.search_open_bool[1] = not state_hash.search_open_bool[1]; end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Find notes, EXP camps or coffer spots by type and text.'); end
+        imgui.SameLine();
         if (imgui.Button('Show all notes')) then SetZoneShown(zone_str, true); end
         imgui.SameLine();
         if (imgui.Button('Hide all notes')) then SetZoneShown(zone_str, false); end
@@ -1268,6 +1287,11 @@ local function DrawViewer()
         end
 
         local tex_hash = files_arr[floor_int] ~= nil and LoadTexture(files_arr[floor_int]) or nil;
+        -- Which pin is which.
+        imgui.TextColored(pin_color_arr, 'o'); imgui.SameLine(0, 2); imgui.TextDisabled('your notes'); imgui.SameLine();
+        imgui.TextColored(guide_color_hash.expcamps, 'o'); imgui.SameLine(0, 2); imgui.TextDisabled('EXP camp'); imgui.SameLine();
+        imgui.TextColored(guide_color_hash.coffers, '#'); imgui.SameLine(0, 2); imgui.TextDisabled('coffer spot (square)');
+
         local pending_int = CountPending(zone_str);
         if (pending_int > 0 and #files_arr > 0) then
             imgui.TextDisabled(('%d wiki notes here get placed on the map once you visit this zone.'):fmt(pending_int));
@@ -1422,6 +1446,98 @@ local function DrawViewer()
     if (add_hash ~= nil) then AddNote(nil, zone_str, state_hash.viewer_floor_int, add_hash.mx, add_hash.my); end
 end
 
+-- Search window: every note, filtered by kind (yours, EXP camps, coffer spots) and text.
+local search_kinds_arr = {
+    { key = 'all',      label = 'Everything' },
+    { key = 'mine',     label = 'My notes' },
+    { key = 'expcamps', label = 'EXP camps' },
+    { key = 'coffers',  label = 'Coffer spots' },
+};
+local search_max_int = 300;
+
+local function DrawSearchWindow()
+    if (not state_hash.search_open_bool[1]) then return; end
+    local open_hash = nil;      -- { zone_str, id_str } to show after drawing
+
+    imgui.SetNextWindowSize({ 520, 420 }, ImGuiCond_FirstUseEver);
+    KeepOnTop();
+    if (imgui.Begin('Search Notes##mapnotes_search', state_hash.search_open_bool, ImGuiWindowFlags_NoSavedSettings)) then
+        -- Kind of marker.
+        for i, kind_hash in ipairs(search_kinds_arr) do
+            if (i > 1) then imgui.SameLine(); end
+            if (imgui.RadioButton(kind_hash.label .. '##mapnotes_sk_' .. kind_hash.key, state_hash.search_kind_str == kind_hash.key)) then
+                state_hash.search_kind_str = kind_hash.key;
+            end
+        end
+        imgui.PushItemWidth(260);
+        imgui.InputText('Search##mapnotes_search_text', state_hash.search_text_arr, 128);
+        imgui.PopItemWidth();
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Matches note text and zone names, e.g. "crab", "Garlaige" or "30-".'); end
+        imgui.SameLine();
+        local here_zone_str = state_hash.viewer_open_bool[1] and state_hash.viewer_zone_str or GetZone();
+        imgui.Checkbox(('Only %s##mapnotes_search_here'):fmt(here_zone_str and GetZoneName(here_zone_str) or 'this zone'), state_hash.search_here_bool);
+
+        local query_str = (state_hash.search_text_arr[1] or ''):lower();
+        local kind_str  = state_hash.search_kind_str;
+        local results_arr = { };
+        for zone_str, notes_hash in pairs(config_hash.zones) do
+            if (not state_hash.search_here_bool[1] or zone_str == here_zone_str) then
+                local zone_name_str = GetZoneName(zone_str);
+                for id_str, note_hash in pairs(notes_hash) do
+                    local kind_ok_bool = (kind_str == 'all')
+                        or (kind_str == 'mine' and note_hash.guide == nil)
+                        or (note_hash.guide == kind_str);
+                    if (kind_ok_bool and (query_str == ''
+                            or (note_hash.text or ''):lower():find(query_str, 1, true) ~= nil
+                            or zone_name_str:lower():find(query_str, 1, true) ~= nil)) then
+                        table.insert(results_arr, { zone_str = zone_str, id_str = id_str, note = note_hash, zone_name = zone_name_str });
+                    end
+                end
+            end
+        end
+        table.sort(results_arr, function (a, b)
+            if (a.zone_name ~= b.zone_name) then return a.zone_name < b.zone_name; end
+            return tonumber(a.id_str) < tonumber(b.id_str);
+        end);
+
+        imgui.TextDisabled(('%d found%s. Click one to see it on its map.'):fmt(#results_arr,
+            #results_arr > search_max_int and (', showing the first ' .. search_max_int) or ''));
+        imgui.Separator();
+        local border_arg = ImGuiChildFlags_Borders or ImGuiChildFlags_Border or false;
+        if (imgui.BeginChild('##mapnotes_search_list', { 0, 0 }, border_arg)) then
+            for i, item_hash in ipairs(results_arr) do
+                if (i > search_max_int) then break; end
+                local note_hash = item_hash.note;
+                local color_arr = guide_color_hash[note_hash.guide or ''] or pin_color_arr;
+                imgui.TextColored(color_arr, note_hash.guide == 'coffers' and '#' or 'o');
+                imgui.SameLine();
+                local text_str = (note_hash.text or ''):gsub('%s+', ' '):sub(1, 70);
+                if (note_hash.pending) then text_str = text_str .. '  (placed when you visit)'; end
+                if (imgui.Selectable(('%s  -  %s##mapnotes_sr_%s_%s'):fmt(item_hash.zone_name, text_str, item_hash.zone_str, item_hash.id_str), false)) then
+                    open_hash = item_hash;
+                end
+                if (imgui.IsItemHovered()) then imgui.SetTooltip(note_hash.text ~= '' and note_hash.text or '(empty)'); end
+            end
+        end
+        imgui.EndChild();
+    end
+    imgui.End();
+
+    if (open_hash ~= nil) then
+        local note_hash = open_hash.note;
+        -- Make sure its set is visible and open the note so it's easy to spot.
+        if (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide]) then
+            config_hash.guides_hidden[note_hash.guide] = false;
+        end
+        if (not note_hash.pending) then note_hash.shown = true; end
+        state_hash.dirty_bool = true;
+        ShowZoneMap(open_hash.zone_str, open_hash.id_str);
+        if (not note_hash.pending) then
+            state_hash.center_spot_hash = { zone_str = open_hash.zone_str, pic = note_hash.floor or 1, mx = note_hash.mx, my = note_hash.my };
+        end
+    end
+end
+
 -- Window listing where everyone in your party and alliance is.
 local function DrawPartyWindow()
     if (not state_hash.party_open_bool[1]) then return; end
@@ -1525,6 +1641,8 @@ local function DrawManager()
         if (imgui.Button('Add note')) then AddNote(); end
         imgui.SameLine();
         if (imgui.Button('Open map')) then ShowZoneMap(GetZone()); end
+        imgui.SameLine();
+        if (imgui.Button('Search notes')) then state_hash.search_open_bool[1] = not state_hash.search_open_bool[1]; end
 
         local top_arr = { config_hash.on_top };
         if (imgui.Checkbox('Keep the map window on top of other windows', top_arr)) then
@@ -1656,6 +1774,7 @@ local function ShowHelp()
     Log('/mn size <8-48>    - set the note text size');
     Log('/mn autoopen       - toggle using this map instead of the game map');
     Log('/mn me|party|alliance - toggle the markers for you, your party or your alliance');
+    Log('/mn search [text]  - find notes, EXP camps and coffer spots');
     Log('/mn wiki add|remove expcamps|coffers - add or remove the wiki notes');
     Log('/mn partylist      - open or close the party locations list (also /mn pl)');
     Log('/mn follow         - toggle keeping the map centered on you');
@@ -1734,6 +1853,9 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         else
             Log(('Removed %d %s notes.'):fmt(RemoveGuide(key_str), GetGuideName(key_str)));
         end
+    elseif (action_str == 'search' or action_str == 'find') then
+        state_hash.search_open_bool[1] = true;
+        if (#args_arr > 2) then state_hash.search_text_arr[1] = table.concat(args_arr, ' ', 3); end
     elseif (action_str == 'partylist' or action_str == 'pl') then
         state_hash.party_open_bool[1] = not state_hash.party_open_bool[1];
     elseif (action_str == 'where') then
@@ -1769,6 +1891,10 @@ local function CloseTopWindow()
         -- If the game's map is open too, let the press reach the game so it closes as well.
         return not (menu_ptr_int ~= 0 and IsMapOpen());
     end
+    if (state_hash.search_open_bool[1]) then
+        state_hash.search_open_bool[1] = false;
+        return true;
+    end
     if (state_hash.party_open_bool[1]) then
         state_hash.party_open_bool[1] = false;
         return true;
@@ -1777,7 +1903,7 @@ local function CloseTopWindow()
 end
 
 local function AnyWindowOpen()
-    return state_hash.edit_hash ~= nil or state_hash.viewer_open_bool[1] or state_hash.party_open_bool[1];
+    return state_hash.edit_hash ~= nil or state_hash.viewer_open_bool[1] or state_hash.party_open_bool[1] or state_hash.search_open_bool[1];
 end
 
 local vk_escape_int  = 0x1B;
@@ -1813,6 +1939,7 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     if (state_hash.viewer_open_bool[1]) then PlacePendingNotes(state_hash.viewer_zone_str); end
     DrawViewer();
     DrawPartyWindow();
+    DrawSearchWindow();
     DrawEditor();
     UpdateHudHiding();
 

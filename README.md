@@ -44,7 +44,7 @@ In the map window:
 | **100%** | Put the map back to its normal size |
 | **Escape**, or **B** on an Xbox controller | Close the note editor, then the map window, then the party list |
 
-Pins are red (green for EXP camps, orange for coffer spots) when the note is hidden, blue when it's shown, and gold for a few seconds after you pick a note.
+Your own pins are round: red when the note is hidden and blue when it's shown. EXP camp pins are round and green, and coffer spot pins are square and orange; they keep their color and get a white ring when the note is open. Any pin turns gold for a few seconds after you pick it. A legend under the map buttons shows which is which.
 
 ## You and your party on the map
 
@@ -67,7 +67,7 @@ The first time version 2.8 or later loads, mapnotes adds two sets of ready-made 
 - **EXP camps** (green pins): every camp on the [HorizonXI wiki's EXP Camps page](https://horizonffxi.wiki/EXP_Camps), with the level range, mobs and tips. Each camp's pin sits on the grid square the wiki gives, on the right map for zones with several. Camps with no square on the wiki sit in the map's top-left corner.
 - **Coffer spots** (orange pins): every spot where a treasure coffer can appear in the 18 coffer key zones, with which key opens it and which mobs drop the key (from the wiki's coffer key pages). Only one of a zone's spots has the coffer at a time. The spots come from LandSandBoat's coffer data, which HorizonXI is built on. In zones with several maps, a coffer spot is put on the right floor the first time you're in that zone, so until then the manager lists it as "placed when you visit".
 
-Hover over a pin to read the note, or click it to keep it open. In the notes manager you can hide each set's pins, **Remove** a set, or **Add** it back.
+Hover over a pin to read the note, or click it to keep it open. To find one, click **Search** in the map window (or **Search notes** in the manager, or type `/mn search [text]`). Pick **Everything**, **My notes**, **EXP camps** or **Coffer spots**, type part of a note or a zone name (for example `crab`, `Garlaige` or `30-`), and tick **Only** to stay in one zone. Click a result to open its map with that note showing. In the notes manager you can hide each set's pins, **Remove** a set, or **Add** it back.
 
 ## The notes manager
 
@@ -102,6 +102,7 @@ The note editor lets you:
 | `/mn size <8-48>` | Set the default note text size |
 | `/mn autoopen` | Turn "use this map instead of the game map" on or off |
 | `/mn me` / `/mn party` / `/mn alliance` | Turn the marker for you, your party or your alliance on or off |
+| `/mn search [text]` | Open the search window, optionally with text already typed |
 | `/mn wiki add expcamps` / `/mn wiki remove expcamps` | Add or remove the EXP camp notes (`coffers` for the coffer spots) |
 | `/mn partylist` (or `/mn pl`) | Open or close the party locations list |
 | `/mn follow` | Turn "Follow me" on or off |
