@@ -44,7 +44,8 @@ In the map window:
 | **Map size** slider | Set how big the map is, from 25% to 400% (100% is 512 pixels). When the map is bigger than the window, scroll to see the rest |
 | **Fit to window** | Set the map size once so it fits the window as it is now |
 | **100%** | Put the map back to its normal size |
-| **Escape**, or **B** on an Xbox controller | Close the note editor, then the map window, then the party list |
+| **Escape** | Close the note editor, then the map window, then the party list |
+| **B three times quickly** on an Xbox controller (within 0.8 seconds) | Close the map and all other Map Notes windows. A single B does nothing here, and the presses still reach the game. Can be turned off in the manager. |
 
 Your own pins are red when the note is hidden and blue when it's shown. Wiki pins have a color per set: EXP camps green, cure burn camps cyan, BST burn camps purple, BST solo camps pink, coffer spots orange and clamming points brown. They keep their color and get a white ring when the note is open. Wiki pins can't be dragged, so they stay where the wiki puts them. Any pin turns gold for a few seconds after you pick it. A legend under the map buttons shows which is which.
 
@@ -83,8 +84,8 @@ Type `/mn` to open the manager. In it you can:
 
 - Add a note in your current zone, or open the map.
 - Turn **Use this map instead of the game map** on or off.
-- Turn **Keep the map window on top of other windows** on or off. It's on by default, and it keeps the map window and the note editor in front of other addons' windows.
-- Turn **Hide XIUI and other overlays while the map is open** on or off. It's on by default. XIUI and some other addons draw on a layer above every window, so no window can cover them. While the map is open, this setting hides Ashita's text overlays, and XIUI hides itself the same way it does for the game map. They come back when the map closes.
+- Turn **Always on top** on or off. It's on by default, and it keeps the map window and the other Map Notes windows in front of other addons' windows and the game menus. Other windows still come forward while you click or drag them. The same checkbox is at the top of the map window.
+- Turn **Hide XIUI and other overlays while the map is open** on or off. It shows under Always on top and only works while that is on. It's on by default. XIUI and some other addons draw on a layer above every window, so no window can cover them. While the map is open, this setting hides Ashita's text and picture overlays, and XIUI hides itself the same way it does for the game map. They come back when the map closes.
 - Turn **Show where I am on the map** on or off. It's on by default.
 - Set the default text size for notes.
 - Pick a zone and see its notes in a list. Tick a note's checkbox to show it on the map, so you can show just some of them. Click a note's text to find it on the map, or use **Edit** and **Delete**.

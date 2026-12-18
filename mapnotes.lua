@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.22';
+addon.version   = '2.23';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -71,6 +71,7 @@ local default_settings_hash = T{
     map_zoom    = 100,      -- map size in percent of 512 pixels; resizing the window doesn't change it
     on_top      = true,     -- keep the map window (and note editor) above other windows
     hide_huds   = true,     -- hide XIUI and other text overlays while the map window is open
+    pad_close   = true,     -- Xbox B three times quickly closes the Map Notes windows
     show_me     = true,     -- arrow for you on the map
     show_party  = true,     -- dots for party members nearby
     show_alliance = false,  -- dots for alliance members nearby
@@ -195,6 +196,30 @@ local function KeepOnTop()
     imgui.SetNextWindowFocus();
 end
 
+-- "Always on top", with "Hide XIUI and other overlays" under it (as in infoexporter).
+-- The overlay option only does anything while Always on top is on.
+local function DrawOnTopOption(id_str, compact_bool)
+    local top_arr = { config_hash.on_top == true };
+    if (imgui.Checkbox('Always on top##mapnotes_top_' .. id_str, top_arr)) then
+        config_hash.on_top = top_arr[1];
+        state_hash.dirty_bool = true;
+    end
+    if (imgui.IsItemHovered()) then
+        imgui.SetTooltip('Keeps the map window and the other Map Notes windows in front of other addon\nwindows and the game menus. Other windows still come forward while you click or drag them.');
+    end
+    if (not config_hash.on_top) then return; end
+    if (compact_bool) then imgui.SameLine(); else imgui.Indent(20); end
+    local huds_arr = { config_hash.hide_huds == true };
+    if (imgui.Checkbox((compact_bool and 'Hide XIUI' or 'Hide XIUI and other overlays while the map is open') .. '##mapnotes_huds_' .. id_str, huds_arr)) then
+        config_hash.hide_huds = huds_arr[1];
+        state_hash.dirty_bool = true;
+    end
+    if (imgui.IsItemHovered()) then
+        imgui.SetTooltip('XIUI draws on a layer that is always above every window, so it can only be kept\nout of the way by hiding it. It comes back as soon as you close the map.');
+    end
+    if (not compact_bool) then imgui.Unindent(20); end
+end
+
 -- XIUI (and HXUI) draw on ImGui's foreground layer, which paints over every window,
 -- so no window can be raised above them. They do hide themselves while Ashita's font
 -- manager is hidden (the same switch the autohide addon uses), so hide it while the
@@ -206,6 +231,15 @@ local function SetFontsVisible(visible_bool)
             font_mgr:SetVisible(visible_bool);
         elseif (font_mgr.SetHideObjects ~= nil) then
             font_mgr:SetHideObjects(not visible_bool);
+        end
+    end);
+    -- On-screen pictures (primitives) too, as infoexporter does.
+    pcall(function ()
+        local prim_mgr = AshitaCore:GetPrimitiveManager();
+        if (prim_mgr.SetVisible ~= nil) then
+            prim_mgr:SetVisible(visible_bool);
+        elseif (prim_mgr.SetHideObjects ~= nil) then
+            prim_mgr:SetHideObjects(not visible_bool);
         end
     end);
 end
@@ -221,7 +255,7 @@ local function FontsVisible()
 end
 
 local function UpdateHudHiding()
-    local want_bool = config_hash.hide_huds and state_hash.viewer_open_bool[1];
+    local want_bool = config_hash.on_top and config_hash.hide_huds and state_hash.viewer_open_bool[1];
     if (want_bool and not state_hash.hid_fonts_bool) then
         -- Only take over if it's showing now, so we never undo another addon's hiding.
         if (FontsVisible()) then
@@ -1870,6 +1904,8 @@ local function DrawViewer()
         if (imgui.IsItemHovered()) then
             imgui.SetTooltip('Click a pin to show or hide its note.\nDrag a pin to move it.\nRight-click a pin or click a note to edit it.\nDouble-click the map to add a note there.');
         end
+        imgui.SameLine();
+        DrawOnTopOption('viewer', true);
 
         -- You, your party and alliance. Only on the map of the zone you're in.
         local here_bool = (GetZone() == zone_str);
@@ -2393,6 +2429,7 @@ end
 local function DrawManager()
     if (not state_hash.manager_open_bool[1]) then return; end
 
+    KeepOnTop();
     if (imgui.Begin('Map Notes##mapnotes_manager', state_hash.manager_open_bool, panel_flags_int)) then
         if (imgui.Button('Add note')) then AddNote(); end
         imgui.SameLine();
@@ -2400,17 +2437,14 @@ local function DrawManager()
         imgui.SameLine();
         if (imgui.Button('Search notes')) then state_hash.search_open_bool[1] = not state_hash.search_open_bool[1]; end
 
-        local top_arr = { config_hash.on_top };
-        if (imgui.Checkbox('Keep the map window on top of other windows', top_arr)) then
-            config_hash.on_top = top_arr[1];
-            Save();
-        end
+        DrawOnTopOption('manager', false);
 
-        local huds_arr = { config_hash.hide_huds };
-        if (imgui.Checkbox('Hide XIUI and other overlays while the map is open', huds_arr)) then
-            config_hash.hide_huds = huds_arr[1];
+        local pad_arr = { config_hash.pad_close == true };
+        if (imgui.Checkbox('Xbox controller: B three times quickly closes the map', pad_arr)) then
+            config_hash.pad_close = pad_arr[1];
             Save();
         end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Within 0.8 seconds. The presses still reach the game.'); end
 
         local me_arr = { config_hash.show_me };
         if (imgui.Checkbox('Show where I am on the map', me_arr)) then
@@ -2642,7 +2676,7 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
     end
 end);
 
--- Escape on the keyboard, or B on an Xbox controller, closes the note editor and
+-- Escape on the keyboard closes the note editor and
 -- then the map window, like the game's own windows. Returns true if the press
 -- should be kept from the game.
 local function CloseTopWindow()
@@ -2686,16 +2720,29 @@ end);
 -- XInput button 13 is B on Xbox controllers (same numbering tCrossBar uses).
 local xinput_b_int = 13;
 ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
-    if (e.button ~= xinput_b_int) then return; end
-    if (e.state ~= 1) then
-        -- Swallow the release too if we swallowed the press.
-        if (state_hash.b_blocked_bool) then e.blocked = true; state_hash.b_blocked_bool = false; end
-        return;
+    if (e.button ~= xinput_b_int or not config_hash.pad_close) then return; end
+    -- B three times quickly (within 0.8 seconds) closes the map and the other Map Notes
+    -- windows. One press does nothing here, and every press still reaches the game.
+    local down_bool = (e.state == 1);
+    if (down_bool and not state_hash.b_down_bool) then
+        local now_num, keep_arr = os.clock(), { };
+        for _, t_num in ipairs(state_hash.b_presses_arr or { }) do
+            if (now_num - t_num <= 0.8) then keep_arr[#keep_arr + 1] = t_num; end
+        end
+        keep_arr[#keep_arr + 1] = now_num;
+        if (#keep_arr >= 3) then
+            keep_arr = { };
+            if (state_hash.edit_hash ~= nil) then state_hash.edit_hash = nil; Save(); end
+            if (state_hash.viewer_open_bool[1]) then
+                state_hash.viewer_open_bool[1] = false;
+                state_hash.viewer_auto_bool = false;
+            end
+            state_hash.search_open_bool[1] = false;
+            state_hash.party_open_bool[1] = false;
+        end
+        state_hash.b_presses_arr = keep_arr;
     end
-    if (CloseTopWindow()) then
-        e.blocked = true;
-        state_hash.b_blocked_bool = true;
-    end
+    state_hash.b_down_bool = down_bool;
 end);
 
 ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
