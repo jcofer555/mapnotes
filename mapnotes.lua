@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.27';
+addon.version   = '2.28';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -210,10 +210,30 @@ local function KeepOnTop()
     imgui.SetNextWindowFocus();
 end
 
--- Windows can't be dragged off the screen. After a window is drawn, if any part of it is
--- past an edge, it is moved back fully on screen at the start of the next frame.
+-- Windows can't be dragged off the screen. While you drag a window by its title bar we place
+-- it ourselves each frame (where the mouse puts it, held inside the screen), so it stops
+-- smoothly at the edge. Any other time a window ends up past an edge (after a resize, or the
+-- game window got smaller), it is moved back on screen once.
 local offscreen_fix_hash = { };
+local window_drag_hash   = { };      -- key -> { off_x, off_y, w, h } while being dragged
+local screen_size_arr    = nil;
+
+local function ClampToScreen(x, y, w, h)
+    if (screen_size_arr == nil) then return x, y; end
+    return math.max(0, math.min(x, screen_size_arr[1] - w)), math.max(0, math.min(y, screen_size_arr[2] - h));
+end
+
 local function BeforeWindow(key_str)
+    local drag_hash = window_drag_hash[key_str];
+    if (drag_hash ~= nil and imgui.IsMouseDown(0)) then
+        local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
+        if (mouse_x ~= nil) then
+            local x, y = ClampToScreen(mouse_x - drag_hash.off_x, mouse_y - drag_hash.off_y, drag_hash.w, drag_hash.h);
+            pcall(imgui.SetNextWindowPos, { x, y }, ImGuiCond_Always);
+        end
+        offscreen_fix_hash[key_str] = nil;
+        return;
+    end
     local pos_arr = offscreen_fix_hash[key_str];
     if (pos_arr == nil) then return; end
     offscreen_fix_hash[key_str] = nil;
@@ -222,13 +242,33 @@ end
 
 local function KeepOnScreen(key_str)
     pcall(function ()
-        local io_hash = imgui.GetIO();
-        local screen_w, screen_h = GetPair(io_hash.DisplaySize);
+        local screen_w, screen_h = GetPair(imgui.GetIO().DisplaySize);
+        if (type(screen_w) ~= 'number' or screen_w <= 0) then return; end
+        screen_size_arr = { screen_w, screen_h };
         local x, y = GetPair(imgui.GetWindowPos());
         local w, h = GetPair(imgui.GetWindowSize());
-        if (screen_w == nil or screen_w <= 0 or x == nil or w == nil) then return; end
-        local new_x = math.max(0, math.min(x, screen_w - w));
-        local new_y = math.max(0, math.min(y, screen_h - h));
+        if (x == nil or w == nil) then return; end
+        local mouse_down_bool = imgui.IsMouseDown(0);
+
+        local drag_hash = window_drag_hash[key_str];
+        if (drag_hash ~= nil) then
+            -- Let go, or the window is being resized rather than moved.
+            if (not mouse_down_bool or math.abs(w - drag_hash.w) > 1 or math.abs(h - drag_hash.h) > 1) then
+                window_drag_hash[key_str] = nil;
+                drag_hash = nil;
+            end
+        elseif (imgui.IsMouseClicked ~= nil and imgui.IsMouseClicked(0) and imgui.IsWindowHovered()
+            and not (imgui.IsAnyItemHovered ~= nil and imgui.IsAnyItemHovered())) then
+            -- Pressed on the title bar or the window's background: a move may start.
+            local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
+            if (mouse_x ~= nil) then
+                window_drag_hash[key_str] = { off_x = mouse_x - x, off_y = mouse_y - y, w = w, h = h };
+                return;
+            end
+        end
+        if (drag_hash ~= nil or mouse_down_bool) then return; end
+
+        local new_x, new_y = ClampToScreen(x, y, w, h);
         if (math.abs(new_x - x) > 0.5 or math.abs(new_y - y) > 0.5) then
             offscreen_fix_hash[key_str] = { new_x, new_y };
         end
