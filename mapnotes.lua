@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.28';
+addon.version   = '2.29';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -2888,6 +2888,26 @@ ashita.events.register('key', 'mapnotes_key_cb', function (e)
         if (AnyWindowOpen()) then e.blocked = true; end
         return;
     end
+    if (os.clock() - (state_hash.esc_at or -1) < 0.3) then
+        if (AnyWindowOpen()) then e.blocked = true; end
+        return;     -- this press was already handled below
+    end
+    state_hash.esc_at = os.clock();
+    if (CloseTopWindow()) then e.blocked = true; end
+end);
+
+-- The game reads Escape through DirectInput, and with a Map Notes window in front the
+-- window message above may never arrive, so Escape is also caught here (one close per press).
+local dik_escape_int = 0x01;
+ashita.events.register('key_data', 'mapnotes_key_data_cb', function (e)
+    if (e.key ~= dik_escape_int) then return; end
+    if (not e.down) then return; end
+    if (state_hash.typing_bool or ChatInputOpen()) then return; end
+    if (os.clock() - (state_hash.esc_at or -1) < 0.3) then
+        if (AnyWindowOpen()) then e.blocked = true; end
+        return;
+    end
+    state_hash.esc_at = os.clock();
     if (CloseTopWindow()) then e.blocked = true; end
 end);
 

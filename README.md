@@ -46,7 +46,7 @@ In the map window:
 | **Window fits map** | The map window wraps around the map and grows or shrinks with it |
 | Typing in the game's chat line | Map Notes windows step aside so the chat shows, and come back when you finish typing (`/mn typing` turns this off) |
 | **100%** | Put the map back to its normal size |
-| **Escape**, or **B** on an Xbox controller | Close the note editor, then the map window, then the party list. B can be turned off in the manager. |
+| **Escape**, or **B** on an Xbox controller | One press closes the note editor, then the map window, then the party list. B can be turned off in the manager. |
 
 Your own pins are red when the note is hidden and blue when it's shown. Wiki pins have a color per set: EXP camps green, cure burn camps cyan, BST burn camps purple, BST solo camps pink, coffer spots orange and clamming points brown. They keep their color and get a white ring when the note is open. Wiki pins can't be dragged, so they stay where the wiki puts them. Any pin turns gold for a few seconds after you pick it. A legend under the map buttons shows which is which.
 
