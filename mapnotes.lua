@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.21';
+addon.version   = '2.22';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -1337,6 +1337,10 @@ end
 local function SetZoneShown(zone_str, shown_bool)
     if (zone_str == nil) then return; end
     for _, note_hash in pairs(GetNotes(zone_str)) do note_hash.shown = shown_bool; end
+    -- Hiding every note also drops the line to one of them.
+    if (not shown_bool and state_hash.target_hash ~= nil and state_hash.target_hash.zone_str == zone_str) then
+        SetTarget(nil);
+    end
     Save();
 end
 
