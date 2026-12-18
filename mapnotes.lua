@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.19';
+addon.version   = '2.20';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -818,7 +818,8 @@ end
 -- Every zone id with at least one map picture. Looked up once, the first time it is needed.
 
 -- The selected note: a faint dashed line runs from you to it on the map.
-local target_color_arr = { 1.0, 1.0, 1.0, 0.55 };
+local target_color_arr = { 1.0, 1.0, 1.0, 1.0 };      -- dash core and labels
+local target_edge_arr  = { 0.0, 0.0, 0.0, 0.85 };     -- dark border so dashes stand out on the parchment
 
 local function SetTarget(zone_str, id_str)
     state_hash.target_hash = (zone_str ~= nil and id_str ~= nil) and { zone_str = zone_str, id_str = id_str } or nil;
@@ -855,17 +856,25 @@ local function GetTargetInfo(zone_str)
     return info;
 end
 
-local function DrawDashedLine(draw_list, x1, y1, x2, y2, color_int)
+local function DrawDashedLine(draw_list, x1, y1, x2, y2, color_int, edge_int)
     local dx, dy = x2 - x1, y2 - y1;
     local len_num = math.sqrt(dx * dx + dy * dy);
     if (len_num < 1) then return; end
-    local dash_num, gap_num = 7, 5;
-    local d_num = 0;
-    while (d_num < len_num) do
-        local e_num = math.min(d_num + dash_num, len_num);
-        draw_list:AddLine({ x1 + dx * d_num / len_num, y1 + dy * d_num / len_num },
-                          { x1 + dx * e_num / len_num, y1 + dy * e_num / len_num }, color_int, 1.5);
-        d_num = e_num + gap_num;
+    local dash_num, gap_num = 12, 7;
+    -- Dark border first, then the bright core on top.
+    for pass_int = 1, 2 do
+        local d_num = 0;
+        while (d_num < len_num) do
+            local e_num = math.min(d_num + dash_num, len_num);
+            local p1 = { x1 + dx * d_num / len_num, y1 + dy * d_num / len_num };
+            local p2 = { x1 + dx * e_num / len_num, y1 + dy * e_num / len_num };
+            if (pass_int == 1) then
+                draw_list:AddLine(p1, p2, edge_int, 6);
+            else
+                draw_list:AddLine(p1, p2, color_int, 3);
+            end
+            d_num = e_num + gap_num;
+        end
     end
 end
 
@@ -893,16 +902,23 @@ local function DrawTargetLine(zone_str, floor_int, origin_x, origin_y, side_num)
     if (me_mx == nil or t_mx == nil) then return; end
 
     local color_int = imgui.GetColorU32(target_color_arr);
+    local edge_int  = imgui.GetColorU32(target_edge_arr);
     local ax, ay = origin_x + me_mx * side_num, origin_y + me_my * side_num;
     local bx, by = origin_x + t_mx * side_num, origin_y + t_my * side_num;
-    DrawDashedLine(draw_list, ax, ay, bx, by, color_int);
+    DrawDashedLine(draw_list, ax, ay, bx, by, color_int, edge_int);
     if (me_ghost_bool) then
-        draw_list:AddCircle({ ax, ay }, 7, color_int, 16, 1.5);
-        draw_list:AddText({ ax + 9, ay - 7 }, color_int, info.my_pic and ('you (map %d)'):fmt(info.my_pic) or 'you');
+        draw_list:AddCircle({ ax, ay }, 8, edge_int, 16, 5);
+        draw_list:AddCircle({ ax, ay }, 8, color_int, 16, 2.5);
+        local label_a = info.my_pic and ('you (map %d)'):fmt(info.my_pic) or 'you';
+        draw_list:AddText({ ax + 11, ay - 6 }, edge_int, label_a);
+        draw_list:AddText({ ax + 10, ay - 7 }, color_int, label_a);
     end
     if (t_ghost_bool) then
-        draw_list:AddCircle({ bx, by }, 7, color_int, 16, 1.5);
-        draw_list:AddText({ bx + 9, by - 7 }, color_int, info.pic and ('note (map %d)'):fmt(info.pic) or 'note (map not known yet)');
+        draw_list:AddCircle({ bx, by }, 8, edge_int, 16, 5);
+        draw_list:AddCircle({ bx, by }, 8, color_int, 16, 2.5);
+        local label_b = info.pic and ('note (map %d)'):fmt(info.pic) or 'note (map not known yet)';
+        draw_list:AddText({ bx + 11, by - 6 }, edge_int, label_b);
+        draw_list:AddText({ bx + 10, by - 7 }, color_int, label_b);
     end
 end
 
