@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.18';
+addon.version   = '2.19';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -816,6 +816,96 @@ local function DrawPeople(zone_str, floor_int, origin_x, origin_y, side_num)
 end
 
 -- Every zone id with at least one map picture. Looked up once, the first time it is needed.
+
+-- The selected note: a faint dashed line runs from you to it on the map.
+local target_color_arr = { 1.0, 1.0, 1.0, 0.55 };
+
+local function SetTarget(zone_str, id_str)
+    state_hash.target_hash = (zone_str ~= nil and id_str ~= nil) and { zone_str = zone_str, id_str = id_str } or nil;
+end
+
+-- World position of a note: its game position, or its map spot turned back into one.
+local function NoteWorld(zone_str, note_hash)
+    if (note_hash.wx ~= nil) then return note_hash.wx, note_hash.wy, note_hash.wz; end
+    local edges_arr = GetCalibration(zone_str).pics[note_hash.floor or 1];
+    if (edges_arr == nil) then return nil; end
+    return edges_arr[1] + note_hash.mx * (edges_arr[2] - edges_arr[1]),
+           edges_arr[4] - note_hash.my * (edges_arr[4] - edges_arr[3]), nil;
+end
+
+-- Everything about the line to the target, or nil when there's nothing to draw.
+local function GetTargetInfo(zone_str)
+    local t = state_hash.target_hash;
+    if (t == nil or t.zone_str ~= zone_str) then return nil; end
+    local note_hash = (config_hash.zones[zone_str] or { })[t.id_str];
+    if (note_hash == nil) then state_hash.target_hash = nil; return nil; end
+    if (GetZone() ~= zone_str) then return nil; end
+    local me_hash = GetPeople(zone_str, true)[1];
+    if (me_hash == nil or me_hash.kind ~= 'me') then return nil; end
+    local info = { note = note_hash, me = me_hash };
+    info.my_pic = GetPictureFor('me', zone_str, me_hash.x, me_hash.y, me_hash.z);
+    -- Pins still waiting for their floor have no picture yet.
+    info.placed = not note_hash.pending or note_hash.guess == true;
+    info.pic = info.placed and (note_hash.floor or 1) or nil;
+    info.wx, info.wy = NoteWorld(zone_str, note_hash);
+    if (info.wx ~= nil) then
+        local dx, dy = info.wx - me_hash.x, info.wy - me_hash.y;
+        info.dist = math.sqrt(dx * dx + dy * dy);
+    end
+    return info;
+end
+
+local function DrawDashedLine(draw_list, x1, y1, x2, y2, color_int)
+    local dx, dy = x2 - x1, y2 - y1;
+    local len_num = math.sqrt(dx * dx + dy * dy);
+    if (len_num < 1) then return; end
+    local dash_num, gap_num = 7, 5;
+    local d_num = 0;
+    while (d_num < len_num) do
+        local e_num = math.min(d_num + dash_num, len_num);
+        draw_list:AddLine({ x1 + dx * d_num / len_num, y1 + dy * d_num / len_num },
+                          { x1 + dx * e_num / len_num, y1 + dy * e_num / len_num }, color_int, 1.5);
+        d_num = e_num + gap_num;
+    end
+end
+
+-- Draws the line on the picture being viewed. When you or the note are on another map of
+-- the zone (another floor), that end is drawn as a hollow ring where it would be on this
+-- picture, labeled with the map it's really on, so you know to change floors.
+local function DrawTargetLine(zone_str, floor_int, origin_x, origin_y, side_num)
+    local info = GetTargetInfo(zone_str);
+    if (info == nil) then return; end
+    local draw_list = imgui.GetWindowDrawList();
+    if (draw_list == nil) then return; end
+    local edges_arr = GetCalibration(zone_str).pics[floor_int];
+    if (edges_arr == nil) then return; end
+    local multi_bool = #FindMapFiles(zone_str) > 1;
+
+    local me_mx, me_my = WorldToMap(edges_arr, info.me.x, info.me.y);
+    local me_ghost_bool = multi_bool and info.my_pic ~= floor_int;
+    local t_mx, t_my, t_ghost_bool;
+    if (info.pic == floor_int) then
+        t_mx, t_my, t_ghost_bool = info.note.mx, info.note.my, false;
+    elseif (info.wx ~= nil) then
+        t_mx, t_my = WorldToMap(edges_arr, info.wx, info.wy);
+        t_ghost_bool = true;
+    end
+    if (me_mx == nil or t_mx == nil) then return; end
+
+    local color_int = imgui.GetColorU32(target_color_arr);
+    local ax, ay = origin_x + me_mx * side_num, origin_y + me_my * side_num;
+    local bx, by = origin_x + t_mx * side_num, origin_y + t_my * side_num;
+    DrawDashedLine(draw_list, ax, ay, bx, by, color_int);
+    if (me_ghost_bool) then
+        draw_list:AddCircle({ ax, ay }, 7, color_int, 16, 1.5);
+        draw_list:AddText({ ax + 9, ay - 7 }, color_int, info.my_pic and ('you (map %d)'):fmt(info.my_pic) or 'you');
+    end
+    if (t_ghost_bool) then
+        draw_list:AddCircle({ bx, by }, 7, color_int, 16, 1.5);
+        draw_list:AddText({ bx + 9, by - 7 }, color_int, info.pic and ('note (map %d)'):fmt(info.pic) or 'note (map not known yet)');
+    end
+end
+
 local function GetMapZones()
     if (state_hash.map_zones_arr ~= nil) then return state_hash.map_zones_arr; end
     local zones_arr = { };
@@ -1247,6 +1337,7 @@ local function ShowZoneMap(zone_str, id_str)
     local note_hash = id_str ~= nil and GetNotes(zone_str)[id_str] or nil;
     if (note_hash ~= nil) then
         state_hash.highlight_hash = { zone_str = zone_str, id_str = id_str, until_num = os.time() + highlight_secs };
+        SetTarget(zone_str, id_str);
         OpenViewer(zone_str, note_hash.floor or 1);
     else
         OpenViewer(zone_str);
@@ -1534,6 +1625,18 @@ local function DrawViewer()
                     (my_pic_int ~= nil and #files_arr > 1) and ('   map ' .. my_pic_int) or ''));
             end
         end
+        -- The selected note, how far it is and which map it's on.
+        local target_info = GetTargetInfo(zone_str);
+        if (target_info ~= nil) then
+            local name_str = ((target_info.note.text or ''):match('^[^\n]*') or ''):sub(1, 40);
+            local where_str = target_info.dist and ('%.0f yalms'):fmt(target_info.dist) or '';
+            if (#files_arr > 1 and target_info.pic ~= nil and target_info.pic ~= my_pic_int) then
+                where_str = where_str .. ('   on map %d (you: map %s)'):fmt(target_info.pic, tostring(my_pic_int or '?'));
+            end
+            imgui.TextColored(target_color_arr, ('Line to: %s   %s'):fmt(name_str, where_str));
+            imgui.SameLine();
+            if (imgui.SmallButton('Clear line##mapnotes_clear_target')) then SetTarget(nil); end
+        end
 
         if (config_hash.follow_me and my_pic_int ~= nil) then
             state_hash.viewer_floor_int = my_pic_int;
@@ -1681,6 +1784,12 @@ local function DrawViewer()
                     else
                         note_hash.shown = not note_hash.shown;
                         state_hash.dirty_bool = true;
+                        -- Opening a note selects it; closing the selected one clears the line.
+                        if (note_hash.shown) then
+                            SetTarget(zone_str, id_str);
+                        elseif (state_hash.target_hash ~= nil and state_hash.target_hash.zone_str == zone_str and state_hash.target_hash.id_str == id_str) then
+                            SetTarget(nil);
+                        end
                     end
                 end
 
@@ -1712,12 +1821,19 @@ local function DrawViewer()
                         menu_note_hash.shown = not menu_note_hash.shown;
                         state_hash.dirty_bool = true;
                     end
+                    local t = state_hash.target_hash;
+                    if (t ~= nil and t.zone_str == zone_str and t.id_str == state_hash.menu_id_str) then
+                        if (imgui.Selectable('Clear line##mapnotes_menu_line')) then SetTarget(nil); end
+                    elseif (imgui.Selectable('Draw line to here##mapnotes_menu_line')) then
+                        SetTarget(zone_str, state_hash.menu_id_str);
+                    end
                     if (imgui.Selectable('Remove note##mapnotes_menu_remove')) then remove_str = state_hash.menu_id_str; end
                 end
                 imgui.EndPopup();
             end
 
             -- You and your party, over the map but under nothing clickable.
+            pcall(DrawTargetLine, zone_str, floor_int, origin_x, origin_y, side_num);
             local ok_bool, err_str = pcall(DrawPeople, zone_str, floor_int, origin_x, origin_y, side_num);
             if (not ok_bool and not pos_hash.marker_err) then
                 pos_hash.marker_err = true;
