@@ -83,6 +83,7 @@ Type `/mn` to open the manager. In it you can:
 
 - Add a note in your current zone, or open the map.
 - Turn **Use this map instead of the game map** on or off.
+- Map Notes windows can't be dragged off the screen. If part of one goes past an edge, it slides back on screen.
 - Turn **Always on top** on or off. It's on by default, and it keeps the map window and the other Map Notes windows in front of other addons' windows and the game menus. Other windows still come forward while you click or drag them. The same checkbox is at the top of the map window.
 - Turn **Hide XIUI and other overlays while the map is open** on or off. It shows under Always on top and only works while that is on. It's on by default. XIUI and some other addons draw on a layer above every window, so no window can cover them. While the map is open, this setting hides Ashita's text and picture overlays, and XIUI hides itself the same way it does for the game map. They come back when the map closes.
 - Turn **Show where I am on the map** on or off. It's on by default.

@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.24';
+addon.version   = '2.25';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -194,6 +194,31 @@ local function KeepOnTop()
     -- Taking focus closes any open dropdown, so leave focus alone while one is open.
     if (state_hash.combo_was_open_bool) then return; end
     imgui.SetNextWindowFocus();
+end
+
+-- Windows can't be dragged off the screen. After a window is drawn, if any part of it is
+-- past an edge, it is moved back fully on screen at the start of the next frame.
+local offscreen_fix_hash = { };
+local function BeforeWindow(key_str)
+    local pos_arr = offscreen_fix_hash[key_str];
+    if (pos_arr == nil) then return; end
+    offscreen_fix_hash[key_str] = nil;
+    pcall(imgui.SetNextWindowPos, pos_arr, ImGuiCond_Always);
+end
+
+local function KeepOnScreen(key_str)
+    pcall(function ()
+        local io_hash = imgui.GetIO();
+        local screen_w, screen_h = GetPair(io_hash.DisplaySize);
+        local x, y = GetPair(imgui.GetWindowPos());
+        local w, h = GetPair(imgui.GetWindowSize());
+        if (screen_w == nil or screen_w <= 0 or x == nil or w == nil) then return; end
+        local new_x = math.max(0, math.min(x, screen_w - w));
+        local new_y = math.max(0, math.min(y, screen_h - h));
+        if (math.abs(new_x - x) > 0.5 or math.abs(new_y - y) > 0.5) then
+            offscreen_fix_hash[key_str] = { new_x, new_y };
+        end
+    end);
 end
 
 -- "Always on top", with "Hide XIUI and other overlays" under it (as in infoexporter).
@@ -1691,7 +1716,9 @@ local function DrawEditor()
     local show_bool   = false;
 
     KeepOnTop();
+    BeforeWindow('edit');
     if (imgui.Begin('Edit Note##mapnotes_edit', open_bool, panel_flags_int)) then
+        KeepOnScreen('edit');
         imgui.TextUnformatted(GetZoneName(edit_hash.zone_str));
 
         if (imgui.InputTextMultiline('##text', edit_hash.buffer, max_text_int, { 320, 100 })) then
@@ -1886,7 +1913,9 @@ local function DrawViewer()
     end
 
     KeepOnTop();
+    BeforeWindow('viewer');
     if (imgui.Begin('Zone Map##mapnotes_viewer', state_hash.viewer_open_bool, viewer_flags_int)) then
+        KeepOnScreen('viewer');
         local win_w, win_h = GetPair(imgui.GetWindowSize());
         if (win_w ~= nil and (win_w ~= config_hash.viewer_w or win_h ~= config_hash.viewer_h)) then
             config_hash.viewer_w, config_hash.viewer_h = win_w, win_h;
@@ -2223,7 +2252,9 @@ local function DrawSearchWindow()
 
     imgui.SetNextWindowSize({ 560, 420 }, ImGuiCond_FirstUseEver);
     KeepOnTop();
+    BeforeWindow('search');
     if (imgui.Begin('Search Notes##mapnotes_search', state_hash.search_open_bool, ImGuiWindowFlags_NoSavedSettings)) then
+        KeepOnScreen('search');
         -- Kind of marker.
         for i, kind_hash in ipairs(search_kinds_arr) do
             if (i > 1 and i ~= 5) then imgui.SameLine(); end     -- two rows
@@ -2333,7 +2364,9 @@ local function DrawPartyWindow()
     local show_hash = nil;      -- { zone_str, pic, mx, my } to show on the map after drawing
 
     KeepOnTop();
+    BeforeWindow('party');
     if (imgui.Begin('Party Locations##mapnotes_party', state_hash.party_open_bool, panel_flags_int)) then
+        KeepOnScreen('party');
         local members_arr = GetMembers();
         local me_hash = nil;
         for _, member_hash in ipairs(members_arr) do
@@ -2430,7 +2463,9 @@ local function DrawManager()
     if (not state_hash.manager_open_bool[1]) then return; end
 
     KeepOnTop();
+    BeforeWindow('manager');
     if (imgui.Begin('Map Notes##mapnotes_manager', state_hash.manager_open_bool, panel_flags_int)) then
+        KeepOnScreen('manager');
         if (imgui.Button('Add note')) then AddNote(); end
         imgui.SameLine();
         if (imgui.Button('Open map')) then ShowZoneMap(GetZone()); end
