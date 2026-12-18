@@ -40,9 +40,11 @@ In the map window:
 | Zone dropdown | Switch to any zone that has a map or notes. Type in the search box to filter the list |
 | Notes dropdown | Jump to a note. It switches to the note's floor, highlights it and shows its text |
 | Arrow buttons | Flip between floors in zones with more than one map |
-| Drag the window's edge or corner | Resize the window. The map keeps its size, and the window's size is saved |
-| **Map size** slider | Set how big the map is, from 25% to 400% (100% is 512 pixels). When the map is bigger than the window, scroll to see the rest |
-| **Fit to window** | Set the map size once so it fits the window as it is now |
+| Drag the window's edge or corner | With **Window fits map** on (the default), make the map bigger or smaller; the window snaps snugly around it when you let go. With it off, resize the window and the map keeps its size |
+| **Map size** slider, or the **mouse wheel** over the map | Set how big the map is, from 25% to 400% (100% is 512 pixels). The wheel keeps the spot under the mouse in place. A map bigger than the screen scrolls |
+| **Fit to screen** (or **Fit to window** when Window fits map is off) | Make the map as big as the screen allows, or as big as the window is now |
+| **Window fits map** | The map window wraps around the map and grows or shrinks with it |
+| Typing in the game's chat line | Map Notes windows step aside so the chat shows, and come back when you finish typing (`/mn typing` turns this off) |
 | **100%** | Put the map back to its normal size |
 | **Escape**, or **B** on an Xbox controller | Close the note editor, then the map window, then the party list. B can be turned off in the manager. |
 

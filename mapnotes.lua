@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.25';
+addon.version   = '2.26';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -20,7 +20,7 @@ local panel_flags_int   = bit.bor(ImGuiWindowFlags_AlwaysAutoResize, ImGuiWindow
 local viewer_flags_int  = bit.bor(ImGuiWindowFlags_NoSavedSettings, ImGuiWindowFlags_NoScrollbar, ImGuiWindowFlags_NoScrollWithMouse);
 -- NoMove on the map area so dragging on it never drags the whole window.
 -- The map area scrolls when the map is bigger than the window.
-local canvas_flags_int  = bit.bor(ImGuiWindowFlags_HorizontalScrollbar, ImGuiWindowFlags_NoMove);
+local canvas_flags_int  = bit.bor(ImGuiWindowFlags_HorizontalScrollbar, ImGuiWindowFlags_NoMove, ImGuiWindowFlags_NoScrollWithMouse);
 local map_size_default  = 512;      -- map size in pixels at 100%
 local map_zoom_min      = 25;       -- percent
 local map_zoom_max      = 400;
@@ -68,7 +68,9 @@ local default_settings_hash = T{
     -- mx/my are 0-1 across the map picture; floor is which map of the zone it is on.
     zones       = T{ },
     auto_open   = true,     -- open this map whenever the game's map opens
-    map_zoom    = 100,      -- map size in percent of 512 pixels; resizing the window doesn't change it
+    map_zoom    = 100,      -- map size in percent of 512 pixels
+    hug_map     = true,     -- the map window fits snugly around the map; resizing it resizes the map
+    hide_typing = true,     -- hide Map Notes windows while you type in the game's chat line
     on_top      = true,     -- keep the map window (and note editor) above other windows
     hide_huds   = true,     -- hide XIUI and other text overlays while the map window is open
     pad_close   = true,     -- Xbox B closes the note editor, then the map window
@@ -185,6 +187,12 @@ end
 local function ComboOpened(open_bool)
     if (open_bool) then state_hash.combo_open_bool = true; end
     return open_bool;
+end
+
+-- True while the game's chat line is open for typing.
+local function ChatInputOpen()
+    local ok_bool, open_int = pcall(function () return AshitaCore:GetChatManager():IsInputOpen(); end);
+    return ok_bool and open_int ~= nil and open_int ~= 0 and open_int ~= false;
 end
 
 local function KeepOnTop()
@@ -1908,6 +1916,12 @@ local function DrawViewer()
 
     -- Resizable: drag any edge or corner. The size is saved for next time.
     imgui.SetNextWindowSize({ config_hash.viewer_w or viewer_width_int, config_hash.viewer_h or (viewer_width_int + 70) }, ImGuiCond_Appearing);
+    -- Fit to the map: the size worked out last frame is applied here.
+    if (config_hash.hug_map and state_hash.hug_next_arr ~= nil) then
+        imgui.SetNextWindowSize(state_hash.hug_next_arr, ImGuiCond_Always);
+        state_hash.hug_set_arr = state_hash.hug_next_arr;
+    end
+    state_hash.hug_next_arr = nil;
     if (imgui.SetNextWindowSizeConstraints ~= nil) then
         imgui.SetNextWindowSizeConstraints({ 220, 240 }, { 4096, 4096 });
     end
@@ -2048,7 +2062,8 @@ local function DrawViewer()
             imgui.TextDisabled(('No map picture. Put one at maps\\%s.jpg in the addon folder.'):fmt(zone_str));
         end
 
-        -- Map size is set here, not by the window size. A bigger map than the window scrolls.
+        -- Map size: the slider, the mouse wheel over the map, or (when the window fits the map)
+        -- dragging the window's edge. A map bigger than the screen scrolls.
         local zoom_arr = { Clamp(config_hash.map_zoom or 100, map_zoom_min, map_zoom_max) };
         imgui.PushItemWidth(200);
         if (imgui.SliderInt('Map size##mapnotes_zoom', zoom_arr, map_zoom_min, map_zoom_max, '%d%%')) then
@@ -2057,26 +2072,100 @@ local function DrawViewer()
         end
         imgui.PopItemWidth();
         imgui.SameLine();
-        local fit_bool = imgui.Button('Fit to window');
+        local fit_bool = imgui.Button(config_hash.hug_map and 'Fit to screen' or 'Fit to window');
         imgui.SameLine();
         if (imgui.Button('100%')) then
             config_hash.map_zoom = 100;
             state_hash.dirty_bool = true;
         end
+        imgui.SameLine();
+        local hug_arr = { config_hash.hug_map == true };
+        if (imgui.Checkbox('Window fits map##mapnotes_hug', hug_arr)) then
+            config_hash.hug_map = hug_arr[1];
+            state_hash.dirty_bool = true;
+        end
+        if (imgui.IsItemHovered()) then
+            imgui.SetTooltip('The window wraps snugly around the map and grows or shrinks with it.\nDrag the window edge to make the map bigger or smaller.\nThe mouse wheel over the map also changes its size.');
+        end
 
         -- "Fit to window" sizes the map once to the space it has; it doesn't follow later resizes.
         local avail_w, avail_h = GetPair(imgui.GetContentRegionAvail());
+        -- Space around the map: the window's controls and edges, and the map area's border.
+        local chrome_w = (win_w or 0) - (avail_w or 0) + (state_hash.canvas_pad_w or 18);
+        local chrome_h = (win_h or 0) - (avail_h or 0) + (state_hash.canvas_pad_h or 18);
+        local screen_w, screen_h = 1920, 1080;
+        pcall(function () screen_w, screen_h = GetPair(imgui.GetIO().DisplaySize); end);
         if (fit_bool) then
-            local fit_num = math.min(avail_w or viewer_width_int, avail_h or viewer_width_int) - 4;
+            local fit_num;
+            if (config_hash.hug_map) then
+                fit_num = math.min(screen_w - chrome_w, screen_h - chrome_h) - 4;
+            else
+                fit_num = math.min(avail_w or viewer_width_int, avail_h or viewer_width_int) - 4;
+            end
             config_hash.map_zoom = Clamp(math.floor(fit_num / map_size_default * 100), map_zoom_min, map_zoom_max);
             state_hash.dirty_bool = true;
         end
+        if (config_hash.hug_map and win_w ~= nil) then
+            -- Did you drag the window's edge? (Its size changed, and not because we set it.)
+            local last_arr, set_arr = state_hash.hug_last_arr, state_hash.hug_set_arr;
+            local changed_bool = last_arr ~= nil and (math.abs(win_w - last_arr[1]) > 1 or math.abs(win_h - last_arr[2]) > 1);
+            local ours_bool = set_arr ~= nil and math.abs(win_w - set_arr[1]) <= 1 and math.abs(win_h - set_arr[2]) <= 1;
+            if (changed_bool and not ours_bool and imgui.IsMouseDown(0)) then state_hash.hug_resizing_bool = true; end
+            if (not imgui.IsMouseDown(0)) then state_hash.hug_resizing_bool = false; end
+            state_hash.hug_set_arr = nil;
+            if (state_hash.hug_resizing_bool) then
+                -- The map follows the edge you're dragging; the window snaps to it when you let go.
+                local side_fit = math.min(win_w - chrome_w, win_h - chrome_h);
+                config_hash.map_zoom = Clamp(math.floor(side_fit / map_size_default * 100 + 0.5), map_zoom_min, map_zoom_max);
+                state_hash.dirty_bool = true;
+            end
+        end
         local side_num = math.floor(map_size_default * (config_hash.map_zoom or 100) / 100);
+        if (config_hash.hug_map and win_w ~= nil) then
+            state_hash.hug_last_arr = { win_w, win_h };
+            if (not state_hash.hug_resizing_bool) then
+                local want_w = math.min(math.max(side_num + chrome_w, 360), screen_w);
+                local want_h = math.min(side_num + chrome_h, screen_h);
+                if (math.abs(want_w - win_w) > 1 or math.abs(want_h - win_h) > 1) then
+                    state_hash.hug_next_arr = { want_w, want_h };
+                end
+            end
+        end
 
         -- Newer ImGui takes child flags here; older builds take a border bool.
         local border_arg = ImGuiChildFlags_Borders or ImGuiChildFlags_Border or true;
         if (imgui.BeginChild('##mapnotes_canvas', { 0, 0 }, border_arg, canvas_flags_int)) then
             local origin_x, origin_y = GetPair(imgui.GetCursorScreenPos());
+            -- How much room the map area's border and padding take (for fitting the window).
+            local inner_w, inner_h = GetPair(imgui.GetContentRegionAvail());
+            local scroll_x = imgui.GetScrollX ~= nil and imgui.GetScrollX() or 0;
+            local scroll_y = imgui.GetScrollY ~= nil and imgui.GetScrollY() or 0;
+            if (inner_w ~= nil and avail_w ~= nil) then
+                state_hash.canvas_pad_w = math.max(0, avail_w - inner_w) + 4;
+                state_hash.canvas_pad_h = math.max(0, avail_h - inner_h) + 4;
+            end
+
+            -- Mouse wheel over the map: bigger or smaller, keeping the spot under the mouse in place.
+            local wheel_num = 0;
+            pcall(function () wheel_num = imgui.GetIO().MouseWheel or 0; end);
+            if (wheel_num ~= 0 and imgui.IsWindowHovered()) then
+                local old_side = side_num;
+                local zoom_num = (config_hash.map_zoom or 100) * (wheel_num > 0 and 1.1 or 1 / 1.1);
+                config_hash.map_zoom = Clamp(math.floor(zoom_num + 0.5), map_zoom_min, map_zoom_max);
+                if (config_hash.map_zoom == (zoom_arr[1])) then
+                    config_hash.map_zoom = Clamp(zoom_arr[1] + (wheel_num > 0 and 1 or -1), map_zoom_min, map_zoom_max);
+                end
+                state_hash.dirty_bool = true;
+                side_num = math.floor(map_size_default * config_hash.map_zoom / 100);
+                local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
+                if (mouse_x ~= nil and imgui.SetScrollX ~= nil and old_side > 0) then
+                    local ratio = side_num / old_side;
+                    local in_x, in_y = mouse_x - origin_x, mouse_y - origin_y;   -- spot on the map, scroll included
+                    local view_x, view_y = in_x - scroll_x, in_y - scroll_y;     -- where it sits in the view
+                    imgui.SetScrollX(math.max(0, in_x * ratio - view_x));
+                    imgui.SetScrollY(math.max(0, in_y * ratio - view_y));
+                end
+            end
 
             -- Reserve the map's full size so the area can scroll to all of it.
             imgui.Dummy({ side_num, side_num });
@@ -2607,6 +2696,7 @@ local function ShowHelp()
     Log('/mn follow         - toggle keeping the map centered on you');
     Log('/mn far            - toggle asking the server where far-away party members are');
     Log('/mn route          - toggle the line to a note following walkable paths');
+    Log('/mn typing         - toggle hiding Map Notes windows while you type in chat');
     Log('/mn where          - print your floor and map spot (troubleshooting)');
     Log('/mn menu           - print the open menu name (troubleshooting)');
 end
@@ -2672,8 +2762,8 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         config_hash.auto_open = not config_hash.auto_open;
         Save();
         Log('Use this map instead of the game map: ' .. tostring(config_hash.auto_open));
-    elseif (action_str == 'me' or action_str == 'party' or action_str == 'alliance' or action_str == 'follow' or action_str == 'far' or action_str == 'route') then
-        local key_str = (action_str == 'follow' and 'follow_me') or (action_str == 'far' and 'far_party') or (action_str == 'route' and 'walk_route') or ('show_' .. action_str);
+    elseif (action_str == 'me' or action_str == 'party' or action_str == 'alliance' or action_str == 'follow' or action_str == 'far' or action_str == 'route' or action_str == 'typing') then
+        local key_str = (action_str == 'follow' and 'follow_me') or (action_str == 'far' and 'far_party') or (action_str == 'route' and 'walk_route') or (action_str == 'typing' and 'hide_typing') or ('show_' .. action_str);
         config_hash[key_str] = not config_hash[key_str];
         Save();
         Log(('%s: %s'):fmt(key_str, tostring(config_hash[key_str])));
@@ -2744,6 +2834,7 @@ end
 local vk_escape_int  = 0x1B;
 ashita.events.register('key', 'mapnotes_key_cb', function (e)
     if (e.wparam ~= vk_escape_int) then return; end
+    if (state_hash.typing_bool or ChatInputOpen()) then return; end     -- Escape belongs to the chat line
     if (bit.band(e.lparam, 0x80000000) ~= 0) then return; end     -- key up
     if (bit.band(e.lparam, 0x40000000) ~= 0) then                 -- held key repeating
         if (AnyWindowOpen()) then e.blocked = true; end
@@ -2756,6 +2847,7 @@ end);
 local xinput_b_int = 13;
 ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
     if (e.button ~= xinput_b_int or not config_hash.pad_close) then return; end
+    if (ChatInputOpen()) then return; end
     if (e.state ~= 1) then
         -- Swallow the release too if we swallowed the press.
         if (state_hash.b_blocked_bool) then e.blocked = true; state_hash.b_blocked_bool = false; end
@@ -2771,15 +2863,20 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     state_hash.combo_was_open_bool = state_hash.combo_open_bool;
     state_hash.combo_open_bool = false;
     FollowGameMap();
-    DrawManager();
+    -- While you type in the game's chat line, Map Notes windows step aside so the chat shows.
+    local typing_bool = config_hash.hide_typing and ChatInputOpen();
+    state_hash.typing_bool = typing_bool;
+    if (not typing_bool) then DrawManager(); end
     TrackNpcNotes(GetZone());
     PlacePendingNotes(GetZone());
     if (state_hash.viewer_open_bool[1]) then PlacePendingNotes(state_hash.viewer_zone_str); end
     RequestFarSpots();
-    DrawViewer();
-    DrawPartyWindow();
-    DrawSearchWindow();
-    DrawEditor();
+    if (not typing_bool) then
+        DrawViewer();
+        DrawPartyWindow();
+        DrawSearchWindow();
+        DrawEditor();
+    end
     UpdateHudHiding();
 
     -- Write to disk once the mouse is released, not on every frame of a drag.
