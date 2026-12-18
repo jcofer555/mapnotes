@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.16';
+addon.version   = '2.17';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -474,13 +474,13 @@ local function GetGameZoneMaps(zone_int)
     return maps_arr;
 end
 
--- The wiki's edges are close to the game's but can be off by a few percent.
-local function EdgesMatch(a_arr, b_arr)
+-- How far apart two sets of edges are, as a share of the map's width. The wiki's edges
+-- are close to the game's but can be off by 10% or more (Upper Jeuno is off by 12%).
+local function EdgesDiff(a_arr, b_arr)
     local span_num = math.abs(a_arr[2] - a_arr[1]);
-    for i = 1, 4 do
-        if (math.abs(a_arr[i] - b_arr[i]) > span_num * 0.08) then return false; end
-    end
-    return true;
+    local worst_num = 0;
+    for i = 1, 4 do worst_num = math.max(worst_num, math.abs(a_arr[i] - b_arr[i]) / span_num); end
+    return worst_num;
 end
 
 -- Works out, once per zone, where each of its map pictures sits in the world and
@@ -511,13 +511,17 @@ local function GetCalibration(zone_str)
         local edges_arr = map_bounds_hash[count_int == 1 and zone_str or ('%s_%d'):fmt(zone_str, n)];
         if (edges_arr ~= nil and calib_hash.pics[n] == nil) then
             calib_hash.pics[n] = edges_arr;
+            -- The closest unused game map, if it's close enough to be the same one.
+            local best_int, best_num = nil, 0.20;
             for i, map_hash in ipairs(maps_arr) do
-                if (not used_hash[i] and EdgesMatch(map_hash.edges, edges_arr)) then
-                    used_hash[i] = true;
-                    calib_hash.floor_pic[map_hash.floor] = n;
-                    calib_hash.pics[n] = map_hash.edges;
-                    break;
-                end
+                local diff_num = EdgesDiff(map_hash.edges, edges_arr);
+                if (not used_hash[i] and diff_num < best_num) then best_int, best_num = i, diff_num; end
+            end
+            if (best_int ~= nil) then
+                local map_hash = maps_arr[best_int];
+                used_hash[best_int] = true;
+                calib_hash.floor_pic[map_hash.floor] = n;
+                calib_hash.pics[n] = map_hash.edges;
             end
         end
     end
@@ -535,7 +539,8 @@ local function GetCalibration(zone_str)
             if (map_hash ~= nil) then
                 used_hash[next_int] = true;
                 calib_hash.floor_pic[map_hash.floor] = n;
-                if (calib_hash.pics[n] == nil) then calib_hash.pics[n] = map_hash.edges; end
+                -- The game's own edges are exact; the wiki's are only a fallback.
+                calib_hash.pics[n] = map_hash.edges;
             end
         end
     end

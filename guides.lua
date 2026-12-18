@@ -514,7 +514,7 @@ return {
         { zone = "112", floor = 1, mx = 0.5625, my = 0.5000, text = "EXP camp 66-75 (Mana Burn Camps)\nCamp/mob(s):\n(I-8)\n- Icefallo (81-82)(Horizon)\nNotes:\nRaises defense at start of fight. Viruna recommended for plague." },
         { zone = "119", floor = 1, mx = 0.6875, my = 0.6875, text = "EXP camp 67-75 (Mana Burn Camps)\nCamp/mob(s):\n(K-11)\n- Plateau Lynx (79-81)\nNotes:\nRaises defense at start of fight. Stonega III required." },
     } },
-    coffers = { name = "Coffer spots", version = 3, notes = {
+    coffers = { name = "Coffer spots", version = 4, notes = {
         { zone = "12", wx = -46.014, wy = -26.274, wz = 17.980, text = "Coffer spot (Newton Coffer Key)\nThe coffer appears at one of these spots at a time.\nKey drops from: Bugbear Watchman 71-76, Bugbear Deathsman 74-76, Nightmare Bats 72-74, Purgatory Bat 72-74, Goblin Junkman 75-79, Moblin Aidman 75-79, Moblin Roadman 75-79, Earth Elemental 70-80, Thunder Elemental 70-80, Mimic 75-79" },
         { zone = "12", wx = 348.964, wy = 8.791, wz = 26.066, text = "Coffer spot (Newton Coffer Key)\nThe coffer appears at one of these spots at a time.\nKey drops from: Bugbear Watchman 71-76, Bugbear Deathsman 74-76, Nightmare Bats 72-74, Purgatory Bat 72-74, Goblin Junkman 75-79, Moblin Aidman 75-79, Moblin Roadman 75-79, Earth Elemental 70-80, Thunder Elemental 70-80, Mimic 75-79" },
         { zone = "12", wx = 212.428, wy = -21.050, wz = 19.825, text = "Coffer spot (Newton Coffer Key)\nThe coffer appears at one of these spots at a time.\nKey drops from: Bugbear Watchman 71-76, Bugbear Deathsman 74-76, Nightmare Bats 72-74, Purgatory Bat 72-74, Goblin Junkman 75-79, Moblin Aidman 75-79, Moblin Roadman 75-79, Earth Elemental 70-80, Thunder Elemental 70-80, Mimic 75-79" },
