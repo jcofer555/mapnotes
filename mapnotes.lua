@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.17';
+addon.version   = '2.18';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -36,13 +36,14 @@ local pin_lit_arr       = { 1.00, 0.80, 0.10, 1.0 };    -- note just picked
 local bubble_bg_arr     = { 0.08, 0.08, 0.08, 0.88 };
 
 -- Ready-made note sets from the wiki (guides.lua). Their pins get their own colors.
-local guide_order_arr   = { 'expcamps', 'cureburn', 'bstburn', 'bstsolo', 'coffers' };
+local guide_order_arr   = { 'expcamps', 'cureburn', 'bstburn', 'bstsolo', 'coffers', 'clamming' };
 local guide_color_hash  = {
     expcamps = { 0.15, 0.70, 0.30, 1.0 },   -- green
     cureburn = { 0.10, 0.85, 0.90, 1.0 },   -- cyan
     bstburn  = { 0.60, 0.30, 0.95, 1.0 },   -- purple
     bstsolo  = { 1.00, 0.45, 0.80, 1.0 },   -- pink
     coffers  = { 0.90, 0.50, 0.10, 1.0 },   -- orange
+    clamming = { 0.50, 0.28, 0.10, 1.0 },   -- brown
 };
 -- Short names for the legend and the search window.
 local guide_label_hash  = {
@@ -51,6 +52,7 @@ local guide_label_hash  = {
     bstburn  = 'BST burn camps',
     bstsolo  = 'BST solo camps',
     coffers  = 'Coffer spots',
+    clamming = 'Clamming points',
 };
 
 -- Signature used by several public addons to read the name of the open game menu.
@@ -1031,6 +1033,7 @@ local function AddGuide(key_str)
             note_hash.wx, note_hash.wy, note_hash.wz = item_hash.wx, item_hash.wy, item_hash.wz;
             note_hash.pending = true;
         end
+        note_hash.npc = item_hash.npc;      -- game NPC id, for spots that can be followed live
         config_hash.zones[zone_str][tostring(config_hash.next_id)] = note_hash;
         config_hash.next_id = config_hash.next_id + 1;
         count_int = count_int + 1;
@@ -1069,6 +1072,34 @@ end
 -- Puts notes saved as game positions onto their map picture and floor.
 -- Single-picture zones work from anywhere; for zones with floors the game is asked
 -- which floor a spot is on, which only works while you're in that zone.
+-- Wiki notes tied to a game NPC (clamming points) follow that NPC when it's loaded near
+-- you: if it has moved, the note takes its new spot and is placed again.
+local track_last_num = 0;
+local function TrackNpcNotes(zone_str)
+    if (zone_str == nil or config_hash.zones[zone_str] == nil) then return; end
+    local now_num = os.clock();
+    if (now_num - track_last_num < 2) then return; end
+    track_last_num = now_num;
+    pcall(function ()
+        local entity = AshitaCore:GetMemoryManager():GetEntity();
+        for _, note_hash in pairs(config_hash.zones[zone_str]) do
+            if (note_hash.npc ~= nil) then
+                local index_int = note_hash.npc % 4096;
+                if (entity:GetServerId(index_int) == note_hash.npc and bit.band(entity:GetRenderFlags0(index_int) or 0, 0x200) ~= 0) then
+                    local x_num, y_num = entity:GetLocalPositionX(index_int), entity:GetLocalPositionY(index_int);
+                    if ((x_num ~= 0 or y_num ~= 0) and (note_hash.wx == nil or math.abs(x_num - note_hash.wx) > 2 or math.abs(y_num - note_hash.wy) > 2)) then
+                        note_hash.wx, note_hash.wy, note_hash.wz = x_num, y_num, entity:GetLocalPositionZ(index_int);
+                        note_hash.pending, note_hash.guess = true, nil;
+                        note_hash.moved = os.date('%Y-%m-%d %H:%M');
+                        state_hash.dirty_bool = true;
+                    end
+                    note_hash.seen = os.date('%Y-%m-%d %H:%M');
+                end
+            end
+        end
+    end);
+end
+
 local function PlacePendingNotes(zone_str)
     if (zone_str == nil or config_hash.zones[zone_str] == nil) then return; end
     local now_num = os.clock();
@@ -1656,7 +1687,10 @@ local function DrawViewer()
                 if (imgui.IsItemHovered()) then
                     if (imgui.IsMouseClicked(1)) then menu_str = id_str; end
                     if (state_hash.drag_key_str == nil and not note_hash.shown) then
-                        imgui.SetTooltip(note_hash.text ~= '' and note_hash.text or '(empty)');
+                        local tip_str = note_hash.text ~= '' and note_hash.text or '(empty)';
+                        if (note_hash.seen ~= nil) then tip_str = tip_str .. '\nLast seen here: ' .. note_hash.seen; end
+                        if (note_hash.moved ~= nil) then tip_str = tip_str .. '\nMoved: ' .. note_hash.moved; end
+                        imgui.SetTooltip(tip_str);
                     end
                 end
             end
@@ -2084,7 +2118,7 @@ local function ShowHelp()
     Log('/mn clearmine      - back up and remove all your own notes (wiki notes stay)');
     Log('/mn restoremine    - bring back the notes from the last backup');
     Log('/mn search [text]  - find notes, EXP camps and coffer spots');
-    Log('/mn wiki add|remove expcamps|cureburn|bstburn|bstsolo|coffers - add or remove the wiki notes');
+    Log('/mn wiki add|remove expcamps|cureburn|bstburn|bstsolo|coffers|clamming - add or remove the wiki notes');
     Log('/mn partylist      - open or close the party locations list (also /mn pl)');
     Log('/mn follow         - toggle keeping the map centered on you');
     Log('/mn far            - toggle asking the server where far-away party members are');
@@ -2253,6 +2287,7 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     state_hash.combo_open_bool = false;
     FollowGameMap();
     DrawManager();
+    TrackNpcNotes(GetZone());
     PlacePendingNotes(GetZone());
     if (state_hash.viewer_open_bool[1]) then PlacePendingNotes(state_hash.viewer_zone_str); end
     RequestFarSpots();
