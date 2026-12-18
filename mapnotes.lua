@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.23';
+addon.version   = '2.24';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -71,7 +71,7 @@ local default_settings_hash = T{
     map_zoom    = 100,      -- map size in percent of 512 pixels; resizing the window doesn't change it
     on_top      = true,     -- keep the map window (and note editor) above other windows
     hide_huds   = true,     -- hide XIUI and other text overlays while the map window is open
-    pad_close   = true,     -- Xbox B three times quickly closes the Map Notes windows
+    pad_close   = true,     -- Xbox B closes the note editor, then the map window
     show_me     = true,     -- arrow for you on the map
     show_party  = true,     -- dots for party members nearby
     show_alliance = false,  -- dots for alliance members nearby
@@ -2440,11 +2440,11 @@ local function DrawManager()
         DrawOnTopOption('manager', false);
 
         local pad_arr = { config_hash.pad_close == true };
-        if (imgui.Checkbox('Xbox controller: B three times quickly closes the map', pad_arr)) then
+        if (imgui.Checkbox('Xbox controller: B closes the map', pad_arr)) then
             config_hash.pad_close = pad_arr[1];
             Save();
         end
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('Within 0.8 seconds. The presses still reach the game.'); end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Closes the note editor, then the map window, then the other Map Notes windows.'); end
 
         local me_arr = { config_hash.show_me };
         if (imgui.Checkbox('Show where I am on the map', me_arr)) then
@@ -2676,7 +2676,7 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
     end
 end);
 
--- Escape on the keyboard closes the note editor and
+-- Escape on the keyboard, or B on an Xbox controller, closes the note editor and
 -- then the map window, like the game's own windows. Returns true if the press
 -- should be kept from the game.
 local function CloseTopWindow()
@@ -2721,28 +2721,15 @@ end);
 local xinput_b_int = 13;
 ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
     if (e.button ~= xinput_b_int or not config_hash.pad_close) then return; end
-    -- B three times quickly (within 0.8 seconds) closes the map and the other Map Notes
-    -- windows. One press does nothing here, and every press still reaches the game.
-    local down_bool = (e.state == 1);
-    if (down_bool and not state_hash.b_down_bool) then
-        local now_num, keep_arr = os.clock(), { };
-        for _, t_num in ipairs(state_hash.b_presses_arr or { }) do
-            if (now_num - t_num <= 0.8) then keep_arr[#keep_arr + 1] = t_num; end
-        end
-        keep_arr[#keep_arr + 1] = now_num;
-        if (#keep_arr >= 3) then
-            keep_arr = { };
-            if (state_hash.edit_hash ~= nil) then state_hash.edit_hash = nil; Save(); end
-            if (state_hash.viewer_open_bool[1]) then
-                state_hash.viewer_open_bool[1] = false;
-                state_hash.viewer_auto_bool = false;
-            end
-            state_hash.search_open_bool[1] = false;
-            state_hash.party_open_bool[1] = false;
-        end
-        state_hash.b_presses_arr = keep_arr;
+    if (e.state ~= 1) then
+        -- Swallow the release too if we swallowed the press.
+        if (state_hash.b_blocked_bool) then e.blocked = true; state_hash.b_blocked_bool = false; end
+        return;
     end
-    state_hash.b_down_bool = down_bool;
+    if (CloseTopWindow()) then
+        e.blocked = true;
+        state_hash.b_blocked_bool = true;
+    end
 end);
 
 ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
