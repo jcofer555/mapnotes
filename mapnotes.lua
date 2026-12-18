@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.20';
+addon.version   = '2.21';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -74,6 +74,7 @@ local default_settings_hash = T{
     show_me     = true,     -- arrow for you on the map
     show_party  = true,     -- dots for party members nearby
     show_alliance = false,  -- dots for alliance members nearby
+    walk_route    = true,   -- the line to a note follows walkable paths
     far_party     = true,   -- ask the server where far-away members are, like the game's map does
     follow_me   = false,    -- keep the map on your floor and centered on you
     guides_added  = T{ },   -- guides_added[key] = true once that set of wiki notes was added
@@ -878,6 +879,273 @@ local function DrawDashedLine(draw_list, x1, y1, x2, y2, color_int, edge_int)
     end
 end
 
+
+---------------------------------------------------------------------------
+-- Walking routes. nav\<zone>.nav holds a walk graph made from the server's navmesh
+-- (LandSandBoat's xiNavmeshes): spots you can stand on and which ones connect.
+-- The line to a note follows the shortest walk through it instead of a straight line.
+---------------------------------------------------------------------------
+local nav_hash   = { };     -- nav_hash[zone] = graph, or false when the zone has none
+local route_hash = nil;     -- the last route worked out
+
+local function LoadNav(zone_str)
+    local nav = nav_hash[zone_str];
+    if (nav ~= nil) then return nav or nil; end
+    nav_hash[zone_str] = false;
+    local file = io.open(addon.path .. 'nav\\' .. zone_str .. '.nav', 'rb');
+    if (file == nil) then return nil; end
+    local data_str = file:read('*a');
+    file:close();
+    if (data_str == nil or #data_str < 16 or data_str:sub(1, 4) ~= 'MNNV') then return nil; end
+    local ok_bool, graph = pcall(function ()
+        local base = ffi.cast('const uint8_t*', data_str);
+        local head = ffi.cast('const uint32_t*', base);
+        local n_int, e_int = tonumber(head[2]), tonumber(head[3]);
+        local o_int = 16;
+        local graph = { data = data_str, n = n_int };      -- keep the string alive
+        graph.pos  = ffi.cast('const int16_t*', base + o_int);  o_int = o_int + n_int * 6;
+        graph.offs = ffi.cast('const uint32_t*', base + o_int); o_int = o_int + (n_int + 1) * 4;
+        graph.adj  = ffi.cast('const uint16_t*', base + o_int); o_int = o_int + e_int * 2;
+        graph.part = ffi.cast('const uint16_t*', base + o_int); o_int = o_int + n_int * 2;
+        graph.size = ffi.cast('const uint16_t*', base + o_int);
+        return graph;
+    end);
+    if (not ok_bool) then return nil; end
+    nav_hash[zone_str] = graph;
+    return graph;
+end
+
+local function NavPos(nav, i)
+    return nav.pos[i * 3] / 4, nav.pos[i * 3 + 1] / 4, nav.pos[i * 3 + 2] / 4;
+end
+
+-- The walk-graph spot nearest a position, staying off stray little islands. With
+-- part_int, only spots of that part count. z_num (height) may be nil.
+local function NavNearest(nav, x_num, y_num, z_num, part_int, want_pic, zone_str)
+    local best_arr = { };
+    for i = 0, nav.n - 1 do
+        if (part_int == nil or nav.part[i] == part_int) then
+            local nx, ny, nz = NavPos(nav, i);
+            local d_num = math.sqrt((nx - x_num) ^ 2 + (ny - y_num) ^ 2);
+            if (z_num ~= nil) then d_num = d_num + math.abs(nz - z_num) * 0.7; end
+            if (nav.size[i] < 30) then d_num = d_num + 1000; end
+            if (#best_arr < 12 or d_num < best_arr[#best_arr][1]) then
+                table.insert(best_arr, { d_num, i });
+                table.sort(best_arr, function (a, b) return a[1] < b[1]; end);
+                if (#best_arr > 12) then table.remove(best_arr); end
+            end
+        end
+    end
+    if (#best_arr == 0) then return nil; end
+    -- A note on a given map: take the nearest spot the game says is on that map.
+    if (want_pic ~= nil and zone_str ~= nil) then
+        local calib_hash = GetCalibration(zone_str);
+        for _, cand in ipairs(best_arr) do
+            local nx, ny, nz = NavPos(nav, cand[2]);
+            local floor_int = GetGameFloor(nx, ny, nz);
+            if (floor_int ~= nil and calib_hash.floor_pic[floor_int] == want_pic) then return cand[2], cand[1]; end
+        end
+    end
+    return best_arr[1][2], best_arr[1][1];
+end
+
+-- Shortest walk from node a to node b (A*). Returns a list of node ids, or nil.
+local function NavPath(nav, a_int, b_int)
+    local bx, by, bz = NavPos(nav, b_int);
+    local g = { [a_int] = 0 };
+    local came = { };
+    local done = { };
+    local heap = { { 0, a_int } };
+    local function push(f_num, i)
+        table.insert(heap, { f_num, i });
+        local c = #heap;
+        while (c > 1) do
+            local p = math.floor(c / 2);
+            if (heap[p][1] <= heap[c][1]) then break; end
+            heap[p], heap[c] = heap[c], heap[p];
+            c = p;
+        end
+    end
+    local function pop()
+        local top = heap[1];
+        local last = table.remove(heap);
+        if (#heap > 0) then
+            heap[1] = last;
+            local c = 1;
+            while (true) do
+                local l, r, m = c * 2, c * 2 + 1, c;
+                if (l <= #heap and heap[l][1] < heap[m][1]) then m = l; end
+                if (r <= #heap and heap[r][1] < heap[m][1]) then m = r; end
+                if (m == c) then break; end
+                heap[m], heap[c] = heap[c], heap[m];
+                c = m;
+            end
+        end
+        return top;
+    end
+    local steps_int = 0;
+    while (#heap > 0) do
+        local cur = pop()[2];
+        if (cur == b_int) then
+            local path_arr = { cur };
+            while (came[cur] ~= nil) do cur = came[cur]; table.insert(path_arr, 1, cur); end
+            return path_arr;
+        end
+        if (not done[cur]) then
+            done[cur] = true;
+            steps_int = steps_int + 1;
+            if (steps_int > 60000) then return nil; end
+            local cx, cy, cz = NavPos(nav, cur);
+            for k = nav.offs[cur], nav.offs[cur + 1] - 1 do
+                local nb = nav.adj[k];
+                if (not done[nb]) then
+                    local nx, ny, nz = NavPos(nav, nb);
+                    local g_num = g[cur] + math.sqrt((nx - cx) ^ 2 + (ny - cy) ^ 2 + (nz - cz) ^ 2);
+                    if (g[nb] == nil or g_num < g[nb]) then
+                        g[nb] = g_num;
+                        came[nb] = cur;
+                        push(g_num + math.sqrt((nx - bx) ^ 2 + (ny - by) ^ 2 + (nz - bz) ^ 2), nb);
+                    end
+                end
+            end
+        end
+    end
+    return nil;
+end
+
+-- The route from you to the selected note: a list of { x, y, z, pic } points, worked
+-- out again when the target changes or you've moved a few yalms.
+local function GetRoute(zone_str, info)
+    local nav = LoadNav(zone_str);
+    if (nav == nil or info.wx == nil) then return nil; end
+    local t = state_hash.target_hash;
+    local me = info.me;
+    local r = route_hash;
+    if (r ~= nil and r.zone_str == zone_str and r.id_str == t.id_str and r.note_mx == info.note.mx and r.note_my == info.note.my
+        and math.abs(r.me_x - me.x) < 3 and math.abs(r.me_y - me.y) < 3 and math.abs(r.me_z - me.z) < 3) then
+        return r.points;
+    end
+    if (r ~= nil and os.clock() - (r.at or 0) < 0.5 and r.zone_str == zone_str and r.id_str == t.id_str) then
+        return r.points;    -- don't work it out more than twice a second
+    end
+    local route = { zone_str = zone_str, id_str = t.id_str, note_mx = info.note.mx, note_my = info.note.my,
+                    me_x = me.x, me_y = me.y, me_z = me.z, at = os.clock() };
+    route_hash = route;
+    local multi_bool = #FindMapFiles(zone_str) > 1;
+    local b_int = NavNearest(nav, info.wx, info.wy, info.note.wz, nil, multi_bool and info.pic or nil, zone_str);
+    if (b_int == nil) then return nil; end
+    local a_int = NavNearest(nav, me.x, me.y, me.z, nil);
+    -- Start on the same walkable area as the note when there's a close spot on it.
+    if (a_int ~= nil and nav.part[a_int] ~= nav.part[b_int]) then
+        local a2_int = NavNearest(nav, me.x, me.y, me.z, nav.part[b_int]);
+        if (a2_int ~= nil) then
+            local ax, ay = NavPos(nav, a2_int);
+            if (math.sqrt((ax - me.x) ^ 2 + (ay - me.y) ^ 2) < 25) then a_int = a2_int; end
+        end
+    end
+    if (a_int == nil) then return nil; end
+    local ids_arr = NavPath(nav, a_int, b_int);
+    if (ids_arr == nil) then return nil; end
+    local calib_hash = GetCalibration(zone_str);
+    local function pic_for(x_num, y_num, z_num)
+        if (not multi_bool) then return 1; end
+        local floor_int = GetGameFloor(x_num, y_num, z_num);
+        return floor_int ~= nil and calib_hash.floor_pic[floor_int] or nil;
+    end
+    local points = { { x = me.x, y = me.y, z = me.z, pic = info.my_pic or pic_for(me.x, me.y, me.z) } };
+    for _, i in ipairs(ids_arr) do
+        local x_num, y_num, z_num = NavPos(nav, i);
+        table.insert(points, { x = x_num, y = y_num, z = z_num, pic = pic_for(x_num, y_num, z_num) });
+    end
+    table.insert(points, { x = info.wx, y = info.wy, z = info.note.wz or points[#points].z, pic = info.pic or points[#points].pic });
+    -- Soften the zigzag from spot to spot (ends stay put; corners on other maps too).
+    for _ = 1, 2 do
+        local soft = { points[1] };
+        for k = 2, #points - 1 do
+            local p, c, q = points[k - 1], points[k], points[k + 1];
+            if (p.pic == c.pic and q.pic == c.pic) then
+                table.insert(soft, { x = (p.x + 2 * c.x + q.x) / 4, y = (p.y + 2 * c.y + q.y) / 4, z = c.z, pic = c.pic });
+            else
+                table.insert(soft, c);
+            end
+        end
+        table.insert(soft, points[#points]);
+        points = soft;
+    end
+    local len_num = 0;
+    for k = 2, #points do
+        len_num = len_num + math.sqrt((points[k].x - points[k - 1].x) ^ 2 + (points[k].y - points[k - 1].y) ^ 2);
+    end
+    route.length = len_num;
+    route.points = points;
+    return points;
+end
+
+-- Dashes along a list of screen points, keeping the dash pattern going across corners.
+-- Points with skip = true break the line (parts on another map).
+local function DrawDashedPath(draw_list, pts, color_int, edge_int)
+    local dash_num, gap_num = 12, 7;
+    for pass_int = 1, 2 do
+        local phase_num = 0;    -- distance into the current dash + gap
+        for k = 2, #pts do
+            local p, q = pts[k - 1], pts[k];
+            if (not p.skip and not q.skip) then
+                local dx, dy = q[1] - p[1], q[2] - p[2];
+                local len_num = math.sqrt(dx * dx + dy * dy);
+                local d_num = 0;
+                while (d_num < len_num) do
+                    local in_dash_bool = phase_num < dash_num;
+                    local left_num = in_dash_bool and (dash_num - phase_num) or (dash_num + gap_num - phase_num);
+                    local e_num = math.min(len_num, d_num + left_num);
+                    if (in_dash_bool and e_num > d_num) then
+                        local p1 = { p[1] + dx * d_num / len_num, p[2] + dy * d_num / len_num };
+                        local p2 = { p[1] + dx * e_num / len_num, p[2] + dy * e_num / len_num };
+                        if (pass_int == 1) then draw_list:AddLine(p1, p2, edge_int, 6); else draw_list:AddLine(p1, p2, color_int, 3); end
+                    end
+                    phase_num = (phase_num + (e_num - d_num)) % (dash_num + gap_num);
+                    d_num = e_num;
+                end
+            end
+        end
+    end
+end
+
+local function DrawRingLabel(draw_list, x, y, text_str, color_int, edge_int)
+    draw_list:AddCircle({ x, y }, 8, edge_int, 16, 5);
+    draw_list:AddCircle({ x, y }, 8, color_int, 16, 2.5);
+    draw_list:AddText({ x + 11, y - 6 }, edge_int, text_str);
+    draw_list:AddText({ x + 10, y - 7 }, color_int, text_str);
+end
+
+-- Draws the walking route on the picture being viewed. Parts of the route on another map
+-- of the zone (another floor) aren't drawn; where the route leaves or joins this map a
+-- ring says which map it goes to.
+local function DrawRoute(zone_str, floor_int, origin_x, origin_y, side_num, points, draw_list, color_int, edge_int)
+    local edges_arr = GetCalibration(zone_str).pics[floor_int];
+    if (edges_arr == nil) then return false; end
+    local multi_bool = #FindMapFiles(zone_str) > 1;
+    local pts = { };
+    for k, pt in ipairs(points) do
+        local mx_num, my_num = WorldToMap(edges_arr, pt.x, pt.y);
+        local here_bool = (not multi_bool) or pt.pic == floor_int or pt.pic == nil;
+        table.insert(pts, { origin_x + mx_num * side_num, origin_y + my_num * side_num, skip = not here_bool, pic = pt.pic });
+    end
+    DrawDashedPath(draw_list, pts, color_int, edge_int);
+    if (multi_bool) then
+        for k = 2, #pts do
+            local p, q = pts[k - 1], pts[k];
+            if (not p.skip and q.skip and q.pic ~= nil) then
+                DrawRingLabel(draw_list, p[1], p[2], ('to map %d'):fmt(q.pic), color_int, edge_int);
+            elseif (p.skip and not q.skip and p.pic ~= nil) then
+                DrawRingLabel(draw_list, q[1], q[2], ('from map %d'):fmt(p.pic), color_int, edge_int);
+            end
+        end
+        if (pts[1].skip) then DrawRingLabel(draw_list, pts[1][1], pts[1][2], pts[1].pic and ('you (map %d)'):fmt(pts[1].pic) or 'you', color_int, edge_int); end
+        if (pts[#pts].skip) then DrawRingLabel(draw_list, pts[#pts][1], pts[#pts][2], pts[#pts].pic and ('note (map %d)'):fmt(pts[#pts].pic) or 'note', color_int, edge_int); end
+    end
+    return true;
+end
+
 -- Draws the line on the picture being viewed. When you or the note are on another map of
 -- the zone (another floor), that end is drawn as a hollow ring where it would be on this
 -- picture, labeled with the map it's really on, so you know to change floors.
@@ -903,6 +1171,13 @@ local function DrawTargetLine(zone_str, floor_int, origin_x, origin_y, side_num)
 
     local color_int = imgui.GetColorU32(target_color_arr);
     local edge_int  = imgui.GetColorU32(target_edge_arr);
+    -- Follow the walk graph when there is one; a straight line otherwise.
+    if (config_hash.walk_route) then
+        local ok_bool, points = pcall(GetRoute, zone_str, info);
+        if (ok_bool and points ~= nil and DrawRoute(zone_str, floor_int, origin_x, origin_y, side_num, points, draw_list, color_int, edge_int)) then
+            return;
+        end
+    end
     local ax, ay = origin_x + me_mx * side_num, origin_y + me_my * side_num;
     local bx, by = origin_x + t_mx * side_num, origin_y + t_my * side_num;
     DrawDashedLine(draw_list, ax, ay, bx, by, color_int, edge_int);
@@ -1646,6 +1921,10 @@ local function DrawViewer()
         if (target_info ~= nil) then
             local name_str = ((target_info.note.text or ''):match('^[^\n]*') or ''):sub(1, 40);
             local where_str = target_info.dist and ('%.0f yalms'):fmt(target_info.dist) or '';
+            if (config_hash.walk_route and route_hash ~= nil and route_hash.zone_str == zone_str and route_hash.points ~= nil and route_hash.length ~= nil
+                and state_hash.target_hash ~= nil and route_hash.id_str == state_hash.target_hash.id_str) then
+                where_str = ('%.0f yalms walking (%.0f straight)'):fmt(route_hash.length, target_info.dist or 0);
+            end
             if (#files_arr > 1 and target_info.pic ~= nil and target_info.pic ~= my_pic_int) then
                 where_str = where_str .. ('   on map %d (you: map %s)'):fmt(target_info.pic, tostring(my_pic_int or '?'));
             end
@@ -2254,6 +2533,7 @@ local function ShowHelp()
     Log('/mn partylist      - open or close the party locations list (also /mn pl)');
     Log('/mn follow         - toggle keeping the map centered on you');
     Log('/mn far            - toggle asking the server where far-away party members are');
+    Log('/mn route          - toggle the line to a note following walkable paths');
     Log('/mn where          - print your floor and map spot (troubleshooting)');
     Log('/mn menu           - print the open menu name (troubleshooting)');
 end
@@ -2319,8 +2599,8 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         config_hash.auto_open = not config_hash.auto_open;
         Save();
         Log('Use this map instead of the game map: ' .. tostring(config_hash.auto_open));
-    elseif (action_str == 'me' or action_str == 'party' or action_str == 'alliance' or action_str == 'follow' or action_str == 'far') then
-        local key_str = (action_str == 'follow' and 'follow_me') or (action_str == 'far' and 'far_party') or ('show_' .. action_str);
+    elseif (action_str == 'me' or action_str == 'party' or action_str == 'alliance' or action_str == 'follow' or action_str == 'far' or action_str == 'route') then
+        local key_str = (action_str == 'follow' and 'follow_me') or (action_str == 'far' and 'far_party') or (action_str == 'route' and 'walk_route') or ('show_' .. action_str);
         config_hash[key_str] = not config_hash[key_str];
         Save();
         Log(('%s: %s'):fmt(key_str, tostring(config_hash[key_str])));
