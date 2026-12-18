@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.26';
+addon.version   = '2.27';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -133,8 +133,14 @@ local function Clamp(value_num, low_num, high_num)
 end
 
 -- ImGui size/position calls return either two numbers or one { x, y } table depending on the build.
+-- Some values (like io.DisplaySize) come back as an ImVec2 userdata with .x and .y.
 local function GetPair(a, b)
     if (type(a) == 'table') then return a.x or a[1], a.y or a[2]; end
+    if (type(a) == 'userdata' or type(a) == 'cdata') then
+        local ok_bool, x, y = pcall(function () return a.x, a.y; end);
+        if (ok_bool) then return tonumber(x), tonumber(y); end
+        return nil, nil;
+    end
     return a, b;
 end
 
@@ -2093,8 +2099,10 @@ local function DrawViewer()
         -- Space around the map: the window's controls and edges, and the map area's border.
         local chrome_w = (win_w or 0) - (avail_w or 0) + (state_hash.canvas_pad_w or 18);
         local chrome_h = (win_h or 0) - (avail_h or 0) + (state_hash.canvas_pad_h or 18);
-        local screen_w, screen_h = 1920, 1080;
+        local screen_w, screen_h = nil, nil;
         pcall(function () screen_w, screen_h = GetPair(imgui.GetIO().DisplaySize); end);
+        if (type(screen_w) ~= 'number' or screen_w <= 0) then screen_w = 1920; end
+        if (type(screen_h) ~= 'number' or screen_h <= 0) then screen_h = 1080; end
         if (fit_bool) then
             local fit_num;
             if (config_hash.hug_map) then
@@ -2147,7 +2155,7 @@ local function DrawViewer()
 
             -- Mouse wheel over the map: bigger or smaller, keeping the spot under the mouse in place.
             local wheel_num = 0;
-            pcall(function () wheel_num = imgui.GetIO().MouseWheel or 0; end);
+            pcall(function () wheel_num = tonumber(imgui.GetIO().MouseWheel) or 0; end);
             if (wheel_num ~= 0 and imgui.IsWindowHovered()) then
                 local old_side = side_num;
                 local zoom_num = (config_hash.map_zoom or 100) * (wheel_num > 0 and 1.1 or 1 / 1.1);
