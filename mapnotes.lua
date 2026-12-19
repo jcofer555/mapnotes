@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.29';
+addon.version   = '2.30';
 addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
 
 require 'common';
@@ -29,6 +29,12 @@ local pin_size_int      = 12;       -- pin diameter in pixels
 local highlight_secs    = 4;        -- how long a picked note stays highlighted
 local map_exts_arr      = { '.jpg', '.png', '.bmp', '.dds' };
 local max_floors_int    = 40;
+-- Minimap: a small map that stays open, follows you and switches to the full map with a button.
+local minimap_flags_int = bit.bor(ImGuiWindowFlags_NoTitleBar, ImGuiWindowFlags_NoSavedSettings, ImGuiWindowFlags_NoScrollbar,
+                                  ImGuiWindowFlags_NoScrollWithMouse, ImGuiWindowFlags_NoFocusOnAppearing);
+local minicanvas_flags_int = bit.bor(ImGuiWindowFlags_NoScrollbar, ImGuiWindowFlags_NoScrollWithMouse);
+local minimap_zoom_min  = 50;       -- percent of 512 pixels
+local minimap_zoom_max  = 600;
 
 local pin_color_arr     = { 0.85, 0.15, 0.15, 1.0 };    -- note hidden
 local pin_shown_arr     = { 0.20, 0.45, 0.95, 1.0 };    -- note shown
@@ -85,6 +91,12 @@ local default_settings_hash = T{
     guides_version = T{ },  -- guides_version[key] = version of that set that was added
     viewer_w    = nil,      -- map window size, remembered after you resize it
     viewer_h    = nil,
+    minimap_on  = true,     -- small map that stays open; hides while the full map is open
+    minimap_zoom = 150,     -- minimap map size in percent of 512 pixels
+    minimap_w   = 230,      -- minimap window size and spot, remembered
+    minimap_h   = 250,
+    minimap_x   = nil,
+    minimap_y   = nil,
 };
 
 local config_hash = settings.load(default_settings_hash);
@@ -114,6 +126,7 @@ local state_hash = {
     search_kind_str     = 'all',    -- all | mine | a guides.lua key
     search_here_bool    = { false },-- only the zone shown in the map window
     flash_hash          = nil,      -- { name, until_num } member whose marker flashes on the map
+    minimap_open_arr    = { true }, -- the minimap has no close box; minimap_on turns it off
 };
 
 ---------------------------------------------------------------------------
@@ -1959,6 +1972,7 @@ local function DrawViewer()
     local new_zone_str  = nil;     -- zone picked from the dropdown
     local picked_id_str = nil;     -- note picked from the dropdown
     local add_hash  = nil;     -- { mx, my } for a note added by double-click
+    local to_mini_bool = false;  -- Mini button: close this and show the minimap
 
     -- Resizable: drag any edge or corner. The size is saved for next time.
     imgui.SetNextWindowSize({ config_hash.viewer_w or viewer_width_int, config_hash.viewer_h or (viewer_width_int + 70) }, ImGuiCond_Appearing);
@@ -1984,6 +1998,10 @@ local function DrawViewer()
 
         local files_arr = FindMapFiles(zone_str);
 
+        -- Back to the small map that stays open.
+        if (imgui.Button('Mini##mapnotes_to_mini')) then to_mini_bool = true; end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Shrink to the minimap. It stays open and follows you;\nits Full button brings this map back.'); end
+        imgui.SameLine();
         -- Switch zones, or jump to one of this zone's notes.
         new_zone_str = DrawViewerZonePicker(zone_str);
         imgui.SameLine();
@@ -2356,6 +2374,13 @@ local function DrawViewer()
     imgui.End();
 
     if (not imgui.IsMouseDown(0)) then state_hash.drag_key_str = nil; end
+    if (to_mini_bool) then
+        state_hash.viewer_open_bool[1] = false;
+        state_hash.viewer_auto_bool = false;
+        config_hash.minimap_on = true;
+        state_hash.dirty_bool = true;
+        return;
+    end
     if (new_zone_str ~= nil) then OpenViewer(new_zone_str); end
     if (picked_id_str ~= nil) then
         local note_hash = GetNotes(zone_str)[picked_id_str];
@@ -2368,6 +2393,148 @@ local function DrawViewer()
     if (edit_str ~= nil) then OpenEditor(zone_str, edit_str); end
     if (remove_str ~= nil) then DeleteNote(zone_str, remove_str); end
     if (add_hash ~= nil) then AddNote(nil, zone_str, state_hash.viewer_floor_int, add_hash.mx, add_hash.my); end
+end
+
+-- The minimap: a small window that stays open, shows the zone you're in around you, and
+-- switches to the full map with its Full button (the full map's Mini button switches back).
+-- It hides while the full map is open. Drag it anywhere by the map; drag an edge to resize;
+-- the mouse wheel or - / + change how far in it looks. Double-click the map for the full map.
+local function DrawMinimap()
+    if (not config_hash.minimap_on or state_hash.viewer_open_bool[1]) then return; end
+    local zone_str = GetZone();
+    if (zone_str == nil) then return; end
+
+    local full_bool, close_bool, open_id_str = false, false, nil;
+    local zoom_num = Clamp(config_hash.minimap_zoom or 150, minimap_zoom_min, minimap_zoom_max);
+
+    imgui.SetNextWindowSize({ config_hash.minimap_w or 230, config_hash.minimap_h or 250 }, ImGuiCond_Appearing);
+    if (config_hash.minimap_x ~= nil and config_hash.minimap_y ~= nil) then
+        imgui.SetNextWindowPos({ config_hash.minimap_x, config_hash.minimap_y }, ImGuiCond_Appearing);
+    end
+    if (imgui.SetNextWindowSizeConstraints ~= nil) then
+        imgui.SetNextWindowSizeConstraints({ 140, 150 }, { 900, 900 });
+    end
+    BeforeWindow('minimap');
+    state_hash.minimap_open_arr[1] = true;
+    if (imgui.Begin('Minimap##mapnotes_minimap', state_hash.minimap_open_arr, minimap_flags_int)) then
+        KeepOnScreen('minimap');
+        -- Remember where it is and how big, for next time.
+        local win_x, win_y = GetPair(imgui.GetWindowPos());
+        local win_w, win_h = GetPair(imgui.GetWindowSize());
+        if (win_x ~= nil and (win_x ~= config_hash.minimap_x or win_y ~= config_hash.minimap_y)) then
+            config_hash.minimap_x, config_hash.minimap_y = win_x, win_y;
+            state_hash.dirty_bool = true;
+        end
+        if (win_w ~= nil and (win_w ~= config_hash.minimap_w or win_h ~= config_hash.minimap_h)) then
+            config_hash.minimap_w, config_hash.minimap_h = win_w, win_h;
+            state_hash.dirty_bool = true;
+        end
+
+        local files_arr = FindMapFiles(zone_str);
+        local my_pic_int, my_mx, my_my = GetMySpot(zone_str);
+        if (state_hash.mini_zone_str ~= zone_str) then
+            state_hash.mini_zone_str, state_hash.mini_floor_int = zone_str, 1;
+        end
+        local floor_int = Clamp(my_pic_int or state_hash.mini_floor_int or 1, 1, math.max(#files_arr, 1));
+        state_hash.mini_floor_int = floor_int;
+
+        -- Top row: switch to the full map, look closer or farther, turn the minimap off.
+        if (imgui.SmallButton('Full##mapnotes_mini_full')) then full_bool = true; end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Switch to the full map. Its Mini button brings this back.'); end
+        imgui.SameLine(0, 3);
+        if (imgui.SmallButton('-##mapnotes_mini_out')) then zoom_num = zoom_num / 1.15; end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('See more of the map (mouse wheel works too).'); end
+        imgui.SameLine(0, 3);
+        if (imgui.SmallButton('+##mapnotes_mini_in')) then zoom_num = zoom_num * 1.15; end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Look closer (mouse wheel works too).'); end
+        imgui.SameLine(0, 3);
+        if (imgui.SmallButton('x##mapnotes_mini_close')) then close_bool = true; end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Turn the minimap off. /mn mini turns it back on.'); end
+        imgui.SameLine();
+        local where_str = GetZoneName(zone_str);
+        if (my_mx ~= nil) then where_str = where_str .. ' (' .. GridName(my_mx, my_my) .. ')'; end
+        if (#files_arr > 1) then where_str = where_str .. ' map ' .. floor_int; end
+        imgui.TextUnformatted(where_str);
+        if (imgui.IsItemHovered()) then imgui.SetTooltip(where_str); end
+
+        local border_arg = ImGuiChildFlags_Borders or ImGuiChildFlags_Border or true;
+        if (imgui.BeginChild('##mapnotes_minicanvas', { 0, 0 }, border_arg, minicanvas_flags_int)) then
+            local view_x, view_y = GetPair(imgui.GetCursorScreenPos());
+            local view_w, view_h = GetPair(imgui.GetContentRegionAvail());
+            local tex_hash = files_arr[floor_int] ~= nil and LoadTexture(files_arr[floor_int]) or nil;
+            if (tex_hash == nil or view_x == nil or view_w == nil) then
+                imgui.TextDisabled(#files_arr == 0 and 'No map picture for this zone.' or 'Map picture could not be loaded.');
+            else
+                -- Mouse wheel over the map: closer or farther.
+                local wheel_num = 0;
+                pcall(function () wheel_num = tonumber(imgui.GetIO().MouseWheel) or 0; end);
+                if (wheel_num ~= 0 and imgui.IsWindowHovered()) then
+                    zoom_num = zoom_num * (wheel_num > 0 and 1.1 or 1 / 1.1);
+                end
+
+                local side_num = math.floor(map_size_default * Clamp(zoom_num, minimap_zoom_min, minimap_zoom_max) / 100);
+                -- You stay in the middle; near an edge the map stops at the edge instead of showing blank space.
+                local function Place(start_num, size_num, center_num)
+                    if (side_num <= size_num) then return start_num + (size_num - side_num) / 2; end
+                    local o = start_num + size_num / 2 - center_num * side_num;
+                    return math.min(start_num, math.max(start_num + size_num - side_num, o));
+                end
+                local origin_x = math.floor(Place(view_x, view_w, my_mx or 0.5));
+                local origin_y = math.floor(Place(view_y, view_h, my_my or 0.5));
+
+                imgui.SetCursorScreenPos({ origin_x, origin_y });
+                imgui.Image(tex_hash.id, { side_num, side_num });
+
+                -- Pins on this map (only those inside the view). Hover shows the note; click opens it on the full map.
+                local notes_hash = GetNotes(zone_str);
+                for _, id_str in ipairs(GetSortedIds(notes_hash)) do
+                    local note_hash = notes_hash[id_str];
+                    local hidden_bool = (note_hash.pending and not note_hash.guess) or (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide]);
+                    if (not hidden_bool and (#files_arr <= 1 or (note_hash.floor or 1) == floor_int)) then
+                        local x_num = origin_x + note_hash.mx * side_num;
+                        local y_num = origin_y + note_hash.my * side_num;
+                        if (x_num >= view_x - pin_size_int and x_num <= view_x + view_w + pin_size_int
+                            and y_num >= view_y - pin_size_int and y_num <= view_y + view_h + pin_size_int) then
+                            if (DrawPin('mini_' .. id_str, note_hash, x_num, y_num, IsHighlighted(zone_str, id_str))) then
+                                open_id_str = id_str;
+                            end
+                            if (imgui.IsItemHovered()) then
+                                imgui.SetTooltip((note_hash.text ~= '' and note_hash.text or '(empty)') .. '\n(click to open it on the full map)');
+                            end
+                        end
+                    end
+                end
+
+                pcall(DrawTargetLine, zone_str, floor_int, origin_x, origin_y, side_num);
+                pcall(DrawPeople, zone_str, floor_int, origin_x, origin_y, side_num);
+
+                -- Double-click the map: full map.
+                local any_hovered_bool = imgui.IsAnyItemHovered ~= nil and imgui.IsAnyItemHovered() or false;
+                if (imgui.IsWindowHovered() and not any_hovered_bool and imgui.IsMouseDoubleClicked(0)) then full_bool = true; end
+
+                -- End on an item inside the view so the map area never scrolls.
+                imgui.SetCursorScreenPos({ view_x, view_y });
+                imgui.Dummy({ 1, 1 });
+            end
+        end
+        imgui.EndChild();
+    end
+    imgui.End();
+
+    zoom_num = Clamp(math.floor(zoom_num + 0.5), minimap_zoom_min, minimap_zoom_max);
+    if (zoom_num ~= config_hash.minimap_zoom) then
+        config_hash.minimap_zoom = zoom_num;
+        state_hash.dirty_bool = true;
+    end
+    if (close_bool) then
+        config_hash.minimap_on = false;
+        state_hash.dirty_bool = true;
+        Log('Minimap off. /mn mini turns it back on.');
+    elseif (open_id_str ~= nil) then
+        ShowZoneMap(zone_str, open_id_str);
+    elseif (full_bool) then
+        OpenViewer(zone_str);
+    end
 end
 
 -- Search window: every note, filtered by kind (yours or one of the wiki sets) and text.
@@ -2731,6 +2898,7 @@ end
 local function ShowHelp()
     Log('/mn                - open or close the notes manager');
     Log('/mn map            - open or close the map for this zone (the game\'s /map does too)');
+    Log('/mn mini           - turn the minimap on or off (it stays open; Full / Mini switch between them)');
     Log('/mn add [text]     - add a note in this zone');
     Log('/mn show|hide      - show or hide every note in this zone');
     Log('/mn size <8-48>    - set the note text size');
@@ -2797,6 +2965,10 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         else
             ShowZoneMap(GetZone());
         end
+    elseif (action_str == 'mini' or action_str == 'minimap') then
+        config_hash.minimap_on = not config_hash.minimap_on;
+        Save();
+        Log('Minimap: ' .. (config_hash.minimap_on and 'on' or 'off'));
     elseif (action_str == 'add') then
         local text_str = #args_arr > 2 and table.concat(args_arr, ' ', 3) or nil;
         AddNote(text_str);
@@ -2941,6 +3113,7 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     RequestFarSpots();
     if (not typing_bool) then
         DrawViewer();
+        DrawMinimap();
         DrawPartyWindow();
         DrawSearchWindow();
         DrawEditor();

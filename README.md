@@ -50,6 +50,21 @@ In the map window:
 
 Your own pins are red when the note is hidden and blue when it's shown. Wiki pins have a color per set: EXP camps green, cure burn camps cyan, BST burn camps purple, BST solo camps pink, coffer spots orange and clamming points brown. They keep their color and get a white ring when the note is open. Wiki pins can't be dragged, so they stay where the wiki puts them. Any pin turns gold for a few seconds after you pick it. A legend under the map buttons shows which is which.
 
+## Minimap
+
+A small map that can stay open all the time. It's on by default and shows the zone you're in, centered on you, on the floor you're on. It follows you as you move and switches zones with you.
+
+| Control | What it does |
+| --- | --- |
+| **Full** button (or double-click the minimap) | Switch to the full map window. The minimap hides while the full map is open |
+| **Mini** button in the full map | Close the full map and go back to the minimap |
+| **-** / **+**, or the **mouse wheel** over the minimap | See more of the map, or look closer |
+| Drag the minimap | Move it. Drag an edge or corner to resize it. Its spot, size and zoom are remembered |
+| Hover / click a pin | Show the note's text / open that note on the full map |
+| **x** button | Turn the minimap off. `/mn mini` turns it back on |
+
+It shows the same pins, your arrow, party dots and the line to a selected note as the full map. Closing the full map any other way (its close box, Escape, B, or closing the game's map) also brings the minimap back. Escape and B never close the minimap.
+
 ## You and your party on the map
 
 On the map of the zone you're in, a gold arrow shows where you are and which way you're facing. It moves as you move. When you open the map for your own zone, it opens on the floor you're on and scrolls to you.
@@ -108,6 +123,7 @@ The note editor lets you:
 | --- | --- |
 | `/mn` | Open or close the notes manager |
 | `/mn map` | Open or close the map for your current zone |
+| `/mn mini` | Turn the minimap on or off |
 | `/mn add [text]` | Add a note in your current zone. Without text, it opens the editor |
 | `/mn show` / `/mn hide` | Show or hide every note in your current zone |
 | `/mn size <8-48>` | Set the default note text size |
