@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.35';
+addon.version   = '2.36';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1037,27 +1037,27 @@ function pos_hash.OutlinedText(draw_list, x, y, text_str, color_int)
     draw_list:AddText({ x, y }, color_int, text_str);
 end
 
--- Your marker: a glow, a cone showing where you face, a big arrow and (if on) your grid square above it.
+-- Your marker: a small, slim arrow with a sharp point so the way you face is easy to read,
+-- a short faint beam ahead of it, and (if on) your grid square above it.
 function pos_hash.DrawMe(draw_list, cx, cy, yaw_num, mx_num, my_num)
     local dx, dy = math.cos(yaw_num or 0), math.sin(yaw_num or 0);
     local px, py = -dy, dx;
-    draw_list:AddCircleFilled({ cx, cy }, 16, ToColor({ 1.0, 0.85, 0.10, 0.22 }), 24);
-    draw_list:AddTriangleFilled({ cx, cy }, { cx + dx * 46 + px * 20, cy + dy * 46 + py * 20 },
-        { cx + dx * 46 - px * 20, cy + dy * 46 - py * 20 }, ToColor({ 1.0, 0.90, 0.30, 0.28 }));
-    local tip   = { cx + dx * 15, cy + dy * 15 };
-    local left  = { cx - dx * 9 + px * 10, cy - dy * 9 + py * 10 };
-    local notch = { cx - dx * 4, cy - dy * 4 };
-    local rgt   = { cx - dx * 9 - px * 10, cy - dy * 9 - py * 10 };
+    -- Facing beam: a thin wedge ahead of the arrow.
+    draw_list:AddTriangleFilled({ cx + dx * 8, cy + dy * 8 }, { cx + dx * 24 + px * 5, cy + dy * 24 + py * 5 },
+        { cx + dx * 24 - px * 5, cy + dy * 24 - py * 5 }, ToColor({ 1.0, 0.90, 0.30, 0.45 }));
+    local tip   = { cx + dx * 9, cy + dy * 9 };
+    local left  = { cx - dx * 6 + px * 5, cy - dy * 6 + py * 5 };
+    local notch = { cx - dx * 2, cy - dy * 2 };
+    local rgt   = { cx - dx * 6 - px * 5, cy - dy * 6 - py * 5 };
     local pts_arr = { tip, left, notch, rgt, tip };
-    local black_int, white_int = ToColor({ 0, 0, 0, 0.95 }), ToColor({ 1, 1, 1, 1 });
-    for i = 1, 4 do draw_list:AddLine(pts_arr[i], pts_arr[i + 1], black_int, 5); end
+    local black_int = ToColor({ 0, 0, 0, 0.95 });
+    for i = 1, 4 do draw_list:AddLine(pts_arr[i], pts_arr[i + 1], black_int, 3); end
     draw_list:AddTriangleFilled(tip, left, notch, ToColor(me_color_arr));
     draw_list:AddTriangleFilled(tip, notch, rgt, ToColor(me_color_arr));
-    for i = 1, 4 do draw_list:AddLine(pts_arr[i], pts_arr[i + 1], white_int, 1.5); end
     if (config_hash.grid_on_me and mx_num ~= nil) then
         local text_str = GridName(mx_num, my_num);
         local w_num = GetPair(imgui.CalcTextSize(text_str));
-        pos_hash.OutlinedText(draw_list, cx - (w_num or 20) / 2, cy - 36, text_str, ToColor(me_color_arr));
+        pos_hash.OutlinedText(draw_list, cx - (w_num or 20) / 2, cy - 26, text_str, ToColor(me_color_arr));
     end
 end
 

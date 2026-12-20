@@ -86,7 +86,7 @@ It shows the same pins, your arrow, dots and the line to a selected note as the 
 
 ## You and your party on the map
 
-On the map of the zone you're in, a big gold arrow with a white edge shows where you are, with a soft glow around it and a light cone pointing the way you're facing. It glides smoothly as you move, and with **Grid above me** on (the default) your grid square, like `J-6`, floats above it.
+On the map of the zone you're in, a small, sharp gold arrow shows where you are, with a short beam ahead of it pointing the way you're facing. It glides smoothly as you move, and with **Grid above me** on (the default) your grid square, like `J-6`, floats above it.
 
 Around you, dots show what the game has loaded nearby, like the game's own map: **enemies** in red, **NPCs** in light purple and **other players** in white (dead enemies and doors are left out). Hover a dot for its name. Each kind has its own checkbox under the map buttons and in the minimap's **Dots** menu. When you open the map for your own zone, it opens on the floor you're on and scrolls to you.
 
