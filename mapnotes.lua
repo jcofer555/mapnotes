@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.38';
+addon.version   = '2.39';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -922,9 +922,10 @@ end
 -- file is at Lua's limit of 200 top-level locals.
 ---------------------------------------------------------------------------
 pos_hash.ent_colors = {
-    mob = { 0.95, 0.20, 0.20, 1.0 },    -- enemies: red
-    npc = { 0.78, 0.55, 1.00, 1.0 },    -- NPCs: light purple
-    pc  = { 1.00, 1.00, 1.00, 1.0 },    -- other players: white
+    -- The same colors as the game's own map (sampled from its screenshots).
+    mob = { 1.00, 0.00, 0.00, 1.0 },    -- enemies: red     (255, 0, 0)
+    npc = { 0.00, 0.78, 0.18, 1.0 },    -- NPCs: green      (0, 200, 45)
+    pc  = { 0.00, 0.49, 1.00, 1.0 },    -- other players: blue (0, 125, 255)
 };
 pos_hash.ent_list    = { };     -- { idx, kind, name } of everything loaded near you
 pos_hash.ent_scan_at = 0;
@@ -1007,9 +1008,8 @@ function pos_hash.DrawEntities(draw_list, zone_str, floor_int, origin_x, origin_
             if (on_bool) then mx_num, my_num = WorldToMap(edges_arr, x_num, y_num); end
             if (mx_num ~= nil and mx_num >= -0.02 and mx_num <= 1.02 and my_num >= -0.02 and my_num <= 1.02) then
                 local cx, cy = origin_x + mx_num * side_num, origin_y + my_num * side_num;
-                local r_num = ent.kind == 'mob' and 3.5 or 3;
-                draw_list:AddCircleFilled({ cx, cy }, r_num + 1.3, edge_int, 10);
-                draw_list:AddCircleFilled({ cx, cy }, r_num, color_hash[ent.kind], 10);
+                -- Small solid dots with no edge, like the game's map.
+                draw_list:AddCircleFilled({ cx, cy }, 2.2, color_hash[ent.kind], 8);
                 if (mouse_x ~= nil and math.abs(mouse_x - cx) <= 5 and math.abs(mouse_y - cy) <= 5) then tip_str = ent.name; end
             end
         end
@@ -1049,20 +1049,32 @@ end
 -- Your marker: a small, slim arrow with a sharp point so the way you face is easy to read,
 -- a short faint beam ahead of it, and (if on) your grid square above it.
 function pos_hash.DrawMe(draw_list, cx, cy, yaw_num, mx_num, my_num)
+    -- The game's own marker: a teal teardrop pin with a light edge, its point the way you
+    -- face and a dark dot in its round end.
     local dx, dy = math.cos(yaw_num or 0), math.sin(yaw_num or 0);
     local px, py = -dy, dx;
-    -- Facing beam: a thin wedge ahead of the arrow.
-    draw_list:AddTriangleFilled({ cx + dx * 8, cy + dy * 8 }, { cx + dx * 24 + px * 5, cy + dy * 24 + py * 5 },
-        { cx + dx * 24 - px * 5, cy + dy * 24 - py * 5 }, ToColor({ 1.0, 0.90, 0.30, 0.45 }));
-    local tip   = { cx + dx * 9, cy + dy * 9 };
-    local left  = { cx - dx * 6 + px * 5, cy - dy * 6 + py * 5 };
-    local notch = { cx - dx * 2, cy - dy * 2 };
-    local rgt   = { cx - dx * 6 - px * 5, cy - dy * 6 - py * 5 };
-    local pts_arr = { tip, left, notch, rgt, tip };
-    local black_int = ToColor({ 0, 0, 0, 0.95 });
-    for i = 1, 4 do draw_list:AddLine(pts_arr[i], pts_arr[i + 1], black_int, 3); end
-    draw_list:AddTriangleFilled(tip, left, notch, ToColor(me_color_arr));
-    draw_list:AddTriangleFilled(tip, notch, rgt, ToColor(me_color_arr));
+    local hx, hy = cx - dx * 3, cy - dy * 3;            -- round end, just behind you
+    local r_num  = 4.5;
+    local tip    = { cx + dx * 9, cy + dy * 9 };
+    local side_a = { hx + px * r_num, hy + py * r_num };
+    local side_b = { hx - px * r_num, hy - py * r_num };
+    local shade_int = ToColor({ 0.00, 0.10, 0.10, 0.45 });
+    local edge_int  = ToColor({ 0.80, 0.95, 0.92, 1.0 });   -- light edge  (200, 240, 232)
+    local fill_int  = ToColor({ 0.30, 0.78, 0.70, 1.0 });   -- teal        (76, 200, 178)
+    local rim_int   = ToColor({ 0.16, 0.53, 0.47, 1.0 });   -- darker teal (40, 136, 120)
+    local dot_int   = ToColor({ 0.00, 0.10, 0.10, 1.0 });   -- dark center (0, 24, 24)
+    -- A soft dark shadow so it stands out on the parchment, then the light edge.
+    draw_list:AddCircleFilled({ hx, hy }, r_num + 2.5, shade_int, 16);
+    draw_list:AddLine(tip, side_a, shade_int, 4);
+    draw_list:AddLine(tip, side_b, shade_int, 4);
+    draw_list:AddCircleFilled({ hx, hy }, r_num + 1.3, edge_int, 16);
+    draw_list:AddLine(tip, side_a, edge_int, 2.5);
+    draw_list:AddLine(tip, side_b, edge_int, 2.5);
+    -- Teal body, then the dark dot ringed in darker teal.
+    draw_list:AddTriangleFilled(tip, side_a, side_b, fill_int);
+    draw_list:AddCircleFilled({ hx, hy }, r_num, fill_int, 16);
+    draw_list:AddCircleFilled({ hx, hy }, 2.6, rim_int, 12);
+    draw_list:AddCircleFilled({ hx, hy }, 1.9, dot_int, 12);
     if (config_hash.grid_on_me and mx_num ~= nil) then pos_hash.DrawGridLabel(draw_list, cx, cy, GridName(mx_num, my_num)); end
 end
 
@@ -1229,9 +1241,10 @@ function pos_hash.DrawDotToggles(id_str, flow_bool, zone_str)
 end
 
 -- Xbox controller on the full map, like the game's own map:
--- left stick or D-pad scrolls, right stick (up/down) or the triggers zoom, LB / RB flip
+-- D-pad scrolls, the triggers zoom, LB / RB flip
 -- between the zone's maps, A finds you, X turns Follow me on or off, Y fits the map to
--- the screen, B closes. While the full map is open those inputs don't reach the game.
+-- the screen, B closes. While the full map is open those inputs don't reach the game;
+-- the sticks always do, so you can still walk and turn the camera with the map open.
 pcall(ffi.cdef, [[
     typedef struct { uint16_t wButtons; uint8_t bLeftTrigger; uint8_t bRightTrigger;
                      int16_t sThumbLX; int16_t sThumbLY; int16_t sThumbRX; int16_t sThumbRY; } mapnotes_pad_t;
@@ -1251,19 +1264,15 @@ function pos_hash.PadState(e)
         return;
     end
     local g = ffi.cast('mapnotes_xstate_t*', e.state).Gamepad;
-    local function Axis(v)
-        local n = tonumber(v) / 32767;
-        local dead_num = 0.24;
-        if (math.abs(n) < dead_num) then return 0; end
-        return (n > 0 and 1 or -1) * math.min(1, (math.abs(n) - dead_num) / (1 - dead_num));
-    end
     local buttons_int = tonumber(g.wButtons) or 0;
-    local lx, ly = Axis(g.sThumbLX), Axis(g.sThumbLY);
+    -- The sticks stay with the game (move and look around while the map is open);
+    -- the D-pad scrolls the map.
+    local lx, ly = 0, 0;
     if (bit.band(buttons_int, 0x0001) ~= 0) then ly = 1; end     -- D-pad up
     if (bit.band(buttons_int, 0x0002) ~= 0) then ly = -1; end    -- down
     if (bit.band(buttons_int, 0x0004) ~= 0) then lx = -1; end    -- left
     if (bit.band(buttons_int, 0x0008) ~= 0) then lx = 1; end     -- right
-    local zoom_num = Axis(g.sThumbRY);
+    local zoom_num = 0;
     local trig_num = ((tonumber(g.bRightTrigger) or 0) - (tonumber(g.bLeftTrigger) or 0)) / 255;
     if (math.abs(trig_num) > 0.15) then zoom_num = zoom_num + trig_num; end
     pad.active, pad.lx, pad.ly, pad.zoom = true, lx, ly, Clamp(zoom_num, -1, 1);
@@ -1275,10 +1284,9 @@ function pos_hash.PadState(e)
     if (bit.band(pressed_int, 0x1000) ~= 0) then pad.find_bool = true; end                          -- A
     if (bit.band(pressed_int, 0x4000) ~= 0) then pad.follow_bool = true; end                        -- X
     if (bit.band(pressed_int, 0x8000) ~= 0) then pad.fit_bool = true; end                           -- Y
-    -- Keep them from the game: your character doesn't run or turn the camera while you look at the map.
+    -- Keep the buttons and triggers the map uses from the game (the sticks still reach it).
     if (e.state_modified ~= nil) then
         local m = ffi.cast('mapnotes_xstate_t*', e.state_modified).Gamepad;
-        m.sThumbLX, m.sThumbLY, m.sThumbRX, m.sThumbRY = 0, 0, 0, 0;
         m.bLeftTrigger, m.bRightTrigger = 0, 0;
         m.wButtons = bit.band(tonumber(m.wButtons) or 0, bit.bnot(pos_hash.pad_used_buttons));
     end
@@ -1313,7 +1321,7 @@ function pos_hash.PadScroll(side_num, scroll_x, scroll_y)
     end
     if (pad.lx ~= 0 or pad.ly ~= 0) then
         -- Faster the further you push; panning pauses Follow me for a few seconds.
-        local speed_num = 900;
+        local speed_num = 600;
         new_x = new_x + pad.lx * math.abs(pad.lx) * speed_num * dt_num;
         new_y = new_y - pad.ly * math.abs(pad.ly) * speed_num * dt_num;
         pad.pan_until = now_num + 4;
@@ -3408,9 +3416,9 @@ local function DrawViewer()
         end
         if (imgui.IsItemHovered()) then
             imgui.SetTooltip('Use an Xbox controller on this map while it is open, like the game map:\n'
-                .. 'Left stick or D-pad: scroll the map\nRight stick up/down or RT/LT: zoom in/out\n'
+                .. 'D-pad: scroll the map\nRT / LT: zoom in / out\n'
                 .. 'LB / RB: previous / next map of the zone\nA: find me   X: Follow me on/off   Y: fit to screen   B: close\n'
-                .. 'Your character does not move while the map is open.');
+                .. 'The sticks still move your character and camera while the map is open.');
         end
         imgui.SameLine();
         if (imgui.Button('Party locations')) then

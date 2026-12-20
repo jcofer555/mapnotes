@@ -55,12 +55,12 @@ In the map window:
 
 ### Xbox controller on the full map
 
-While the full map is open, the controller works it like the game's own map (turn it off with the **Controller** checkbox or `/mn pad`). Your character doesn't move or turn the camera while the map is open; close it with B and everything goes back to the game.
+While the full map is open, the controller works it like the game's own map (turn it off with the **Controller** checkbox or `/mn pad`). The sticks stay with the game, so you can keep walking and turning the camera with the map open; if Follow me is on, the map moves with you.
 
 | Button | What it does |
 | --- | --- |
-| Left stick or D-pad | Scroll the map (faster the further you push). It pauses Follow me for a few seconds |
-| Right stick up / down, or RT / LT | Zoom in / out |
+| D-pad | Scroll the map. It pauses Follow me for a few seconds |
+| RT / LT | Zoom in / out |
 | LB / RB | Previous / next map of the zone |
 | A | Find me: your floor, scrolled to you |
 | X | Follow me on / off |
@@ -89,9 +89,9 @@ It shows the same pins, your arrow, dots and the line to a selected note as the 
 
 ## You and your party on the map
 
-On the map of the zone you're in, a small, sharp gold arrow shows where you are, with a short beam ahead of it pointing the way you're facing. It glides smoothly as you move, and with **Grid above me** on (the default) your grid square, like `J-6`, floats above it.
+On the map of the zone you're in, the same marker as the game's map shows where you are: a teal teardrop pin with a light edge, its point showing the way you're facing. It glides smoothly as you move, and with **Grid above me** on (the default) your grid square, like `J-6`, floats above it.
 
-Around you, dots show what the game has loaded nearby, like the game's own map: **enemies** in red, **NPCs** in light purple and **other players** in white (dead enemies and doors are left out). Hover a dot for its name. Each kind has its own checkbox under the map buttons and in the minimap's **Dots** menu. When you open the map for your own zone, it opens on the floor you're on and scrolls to you.
+Around you, dots show what the game has loaded nearby, like the game's own map: **enemies** in red, **NPCs** in green and **other players** in blue, as small dots in the same colors as the game's map (dead enemies and doors are left out). Hover a dot for its name. Each kind has its own checkbox under the map buttons and in the minimap's **Dots** menu. When you open the map for your own zone, it opens on the floor you're on and scrolls to you.
 
 | Control | What it does |
 | --- | --- |
