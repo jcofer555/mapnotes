@@ -1,6 +1,6 @@
 # mapnotes
 
-An Ashita v4 addon for HorizonXI that lets you pin your own notes to zone maps.
+An Ashita v4 addon for HorizonXI that lets you pin your own notes to zone maps. It also keeps NM kill times, spawn windows and placeholder repop timers.
 
 Each note is a pin on the zone's map. A note's text stays hidden until you click its pin, so the map stays clean. You can drag pins around, show or hide notes one at a time or all at once, and browse the map of any zone, not just the one you're in.
 
@@ -12,6 +12,7 @@ Each note is a pin on the zone's map. A note's text stays hidden until you click
    HorizonXI\Game\addons\mapnotes\mapbounds.lua
    HorizonXI\Game\addons\mapnotes\guides.lua
    HorizonXI\Game\addons\mapnotes\mapink.lua
+   HorizonXI\Game\addons\mapnotes\nmdata.lua
    HorizonXI\Game\addons\mapnotes\maps\*.jpg
    ```
 2. In game, run `/addon load mapnotes`. To load it every time, add that line to your Ashita startup script.
@@ -94,6 +95,22 @@ The first time version 2.8 or later loads, mapnotes adds two sets of ready-made 
 
 Hover over a pin to read the note, or click it to keep it open. To find one, click **Search** in the map window (or **Search notes** in the manager, or type `/mn search [text]`). Pick **Everything**, **My notes** or one of the wiki sets, type part of a note or a zone name (for example `crab`, `Garlaige` or `30-`), and tick **Only** to stay in one zone. Click a result to open its map with that note showing. Each result has **Edit** (opens the editor) and **Remove** (click **Sure?** to confirm), and **Add note** next to **Only** adds a new note in that zone. In the notes manager you can hide each set's pins, **Remove** a set, or **Add** it back.
 
+## NM timers
+
+Type `/mn nm` (or press **NM timers** in the map window) to open the NM Timers window. It covers 254 lottery and timed spawn NMs from the HorizonXI wiki.
+
+- **Kills are recorded by themselves.** When an NM or one of its placeholders dies near you, or its defeat message shows up, the time of death (ToD) is saved. When an NM pops near you it shows as **UP**.
+- **Timed NMs** (Argus, Simurgh, Bo'Who Warmonger...) show when the window opens, how long is left in it, and when it is due.
+- **Lottery NMs** (Leaping Lizzy, Valkurm Emperor, Bloodpool Vorax...) show when the NM can pop again, and when the placeholder repops (the next chance). For Leaping Lizzy that's "can pop 5 min after death" and "Rock Lizard PH repops in 5m30s".
+- Hover an NM's name for its zone, respawn window, placeholder name and ids, and the wiki's notes on its timing.
+- **ToD** sets a time of death by hand (killed now, or some minutes ago), for the NM or its placeholder. **X** clears an NM's times.
+- Tick an NM's box to **watch** it. Watched NMs stay at the top of the list, and you get a chat line 30 seconds before their placeholder repops.
+- With **Chat alerts** on (the default), a line is printed in your chat log when an NM dies or pops and when its window opens. Only you see these lines.
+- The map window shows a line with the timers running in the zone you're looking at.
+- Show **This zone**, **Tracked** (NMs with a ToD or watched) or **All NMs**, and search by NM, placeholder or zone name.
+
+Times are saved for all your characters in `HorizonXI\Game\config\addons\mapnotes\nm_times.lua`, using your PC's clock. Only kills near you (or ones you enter) are known. Respawn times come from the HorizonXI wiki; where the wiki has none, LandSandBoat's values are used and the tooltip says so. Entity and placeholder ids come from LandSandBoat's zone data.
+
 ## The notes manager
 
 Type `/mn` to open the manager. In it you can:
@@ -134,6 +151,8 @@ The note editor lets you:
 | `/mn search [text]` | Open the search window, optionally with text already typed |
 | `/mn wiki add expcamps` / `/mn wiki remove expcamps` | Add or remove the EXP camp notes (`cureburn`, `bstburn`, `bstsolo`, `coffers` or `clamming` for the other sets) |
 | `/mn partylist` (or `/mn pl`) | Open or close the party locations list |
+| `/mn nm [name]` | Open or close the NM timers. With a name, it opens the list searched for that name |
+| `/mn nmalerts` | Turn the NM chat alerts on or off (on by default) |
 | `/mn route` | Make the line to a note follow walkable paths, or go straight (on by default) |
 | `/mn far` | Turn asking the server for far-away party/alliance positions on or off (on by default) |
 | `/mn follow` | Turn "Follow me" on or off |

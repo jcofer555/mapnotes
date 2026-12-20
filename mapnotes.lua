@@ -1,7 +1,7 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.30';
-addon.desc      = 'Pinned, editable text notes on zone maps. Saved per zone.';
+addon.version   = '2.31';
+addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
 local imgui    = require 'imgui';
@@ -85,6 +85,7 @@ local default_settings_hash = T{
     show_alliance = false,  -- dots for alliance members nearby
     walk_route    = true,   -- the line to a note follows walkable paths
     far_party     = true,   -- ask the server where far-away members are, like the game's map does
+    nm_alerts     = true,   -- chat lines (only you see them) for NM kills, pops and open windows
     follow_me   = false,    -- keep the map on your floor and centered on you
     guides_added  = T{ },   -- guides_added[key] = true once that set of wiki notes was added
     guides_hidden = T{ },   -- guides_hidden[key] = true hides that set's pins on the map
@@ -1958,6 +1959,547 @@ local function DrawViewerNotePicker(zone_str, floors_int)
 end
 
 -- The map window: any zone's map picture with a pin per note.
+---------------------------------------------------------------------------
+-- NM timers: time of death (ToD) for notorious monsters and their placeholders (PH)
+---------------------------------------------------------------------------
+-- nmdata.lua lists the NMs (HorizonXI wiki + LandSandBoat ids). Kills are seen two ways:
+-- the defeat message (packet 0x029) and NMs/PHs near you going from alive to dead.
+-- Times are kept for every character in config\addons\mapnotes\nm_times.lua.
+local nm_defeat_msgs = { [6] = true, [20] = true, [97] = true, [113] = true, [406] = true, [605] = true, [646] = true };
+local nm_hash = {
+    data_arr  = nil,    -- entries from nmdata.lua
+    by_id     = { },    -- server id -> { entry, role = 'nm' | 'ph' }
+    by_name   = { },    -- zone_int .. ':' .. lower name -> { entry, role }
+    by_zone   = { },    -- zone_int -> { entry, ... }
+    times     = nil,    -- name -> { tod, src, zone, up, ph = { [id] = time }, phup = { [id] = time }, watch, alerted }
+    seen      = { },    -- server id -> { alive, at } for entities near you
+    last_scan = 0,
+    last_tick = 0,
+    recent    = { },    -- server id -> os.time() of the last death recorded (no double counting)
+    open_bool = { false },
+    filter_arr = { '' },
+    show_str  = 'zone', -- zone | tracked | all
+    tod_edit  = nil,    -- { name, minutes = { n } } for the Set ToD popup
+};
+
+local function NmTimesPath()
+    return AshitaCore:GetInstallPath() .. '\\config\\addons\\mapnotes\\nm_times.lua';
+end
+
+local function NmLoadData()
+    if (nm_hash.data_arr ~= nil) then return nm_hash.data_arr; end
+    nm_hash.data_arr = { };
+    local ok_bool, result = pcall(dofile, addon.path .. 'nmdata.lua');
+    if (not ok_bool or type(result) ~= 'table') then
+        Log('nmdata.lua is missing or broken, so NM timers have no NM list.');
+        return nm_hash.data_arr;
+    end
+    nm_hash.data_arr = result;
+    for _, entry in ipairs(result) do
+        for _, id_int in ipairs(entry.ids or { }) do nm_hash.by_id[id_int] = { entry = entry, role = 'nm' }; end
+        for _, id_int in ipairs(entry.ph or { }) do nm_hash.by_id[id_int] = nm_hash.by_id[id_int] or { entry = entry, role = 'ph' }; end
+        for _, zone_int in ipairs(entry.zones or { }) do
+            nm_hash.by_zone[zone_int] = nm_hash.by_zone[zone_int] or { };
+            table.insert(nm_hash.by_zone[zone_int], entry);
+            nm_hash.by_name[zone_int .. ':' .. entry.name:lower()] = { entry = entry, role = 'nm' };
+            -- A PH known only by its name (no ids) is matched by name in that zone.
+            if (entry.phname ~= nil and (entry.ph == nil or #entry.ph == 0) and entry.phbyname) then
+                nm_hash.by_name[zone_int .. ':' .. entry.phname:lower()] = nm_hash.by_name[zone_int .. ':' .. entry.phname:lower()] or { entry = entry, role = 'ph' };
+            end
+        end
+    end
+    return result;
+end
+
+local function NmLoadTimes()
+    if (nm_hash.times ~= nil) then return nm_hash.times; end
+    nm_hash.times = { };
+    local ok_bool, result = pcall(dofile, NmTimesPath());
+    if (ok_bool and type(result) == 'table') then nm_hash.times = result; end
+    return nm_hash.times;
+end
+
+local function NmSaveTimes()
+    local times = NmLoadTimes();
+    local lines_arr = { '-- mapnotes NM timers (times are seconds since 1970, your PC clock)', 'return {' };
+    local names_arr = { };
+    for name_str in pairs(times) do table.insert(names_arr, name_str); end
+    table.sort(names_arr);
+    for _, name_str in ipairs(names_arr) do
+        local rec = times[name_str];
+        local parts_arr = { };
+        for _, key_str in ipairs({ 'tod', 'zone', 'up', 'alerted', 'phalerted' }) do
+            if (type(rec[key_str]) == 'number') then table.insert(parts_arr, ('%s = %d'):fmt(key_str, rec[key_str])); end
+        end
+        if (rec.src ~= nil) then table.insert(parts_arr, ('src = %q'):fmt(tostring(rec.src))); end
+        if (rec.watch) then table.insert(parts_arr, 'watch = true'); end
+        for _, key_str in ipairs({ 'ph', 'phup' }) do
+            if (type(rec[key_str]) == 'table' and next(rec[key_str]) ~= nil) then
+                local ph_arr = { };
+                for id_int, at_int in pairs(rec[key_str]) do table.insert(ph_arr, ('[%d] = %d'):fmt(id_int, at_int)); end
+                table.sort(ph_arr);
+                table.insert(parts_arr, key_str .. ' = { ' .. table.concat(ph_arr, ', ') .. ' }');
+            end
+        end
+        table.insert(lines_arr, ('    [%q] = { %s },'):fmt(name_str, table.concat(parts_arr, ', ')));
+    end
+    table.insert(lines_arr, '};');
+    pcall(function ()
+        local file = io.open(NmTimesPath(), 'w');
+        if (file == nil) then
+            pcall(ashita.fs.create_directory, AshitaCore:GetInstallPath() .. '\\config\\addons\\mapnotes');
+            file = io.open(NmTimesPath(), 'w');
+        end
+        if (file ~= nil) then
+            file:write(table.concat(lines_arr, '\n'), '\n');
+            file:close();
+        end
+    end);
+end
+
+local function NmRecord(name_str)
+    local times = NmLoadTimes();
+    times[name_str] = times[name_str] or { };
+    return times[name_str];
+end
+
+-- "1h05m", "12m30s", "45s"
+local function NmDuration(secs_num)
+    secs_num = math.max(0, math.floor(secs_num + 0.5));
+    if (secs_num >= 86400) then return ('%dd%02dh'):fmt(math.floor(secs_num / 86400), math.floor(secs_num % 86400 / 3600)); end
+    if (secs_num >= 3600) then return ('%dh%02dm'):fmt(math.floor(secs_num / 3600), math.floor(secs_num % 3600 / 60)); end
+    if (secs_num >= 60) then return ('%dm%02ds'):fmt(math.floor(secs_num / 60), secs_num % 60); end
+    return ('%ds'):fmt(secs_num);
+end
+
+local function NmWindowText(entry)
+    if (entry.min == nil) then return 'unknown'; end
+    if (entry.kind == 'lottery') then return ('can pop again %s after death'):fmt(NmDuration(entry.min)); end
+    if (entry.max == nil or entry.max == entry.min) then return ('%s after death'):fmt(NmDuration(entry.min)); end
+    return ('%s to %s after death'):fmt(NmDuration(entry.min), NmDuration(entry.max));
+end
+
+-- A kill. role 'nm' sets the NM's ToD, 'ph' the placeholder's.
+local function NmDied(entry, role_str, id_int, zone_int, src_str)
+    local now_int = os.time();
+    if (id_int ~= nil) then
+        if (now_int - (nm_hash.recent[id_int] or 0) < 30) then return; end
+        nm_hash.recent[id_int] = now_int;
+    end
+    local rec = NmRecord(entry.name);
+    if (role_str == 'nm') then
+        rec.tod, rec.src, rec.zone, rec.up, rec.alerted, rec.ph, rec.phup, rec.phalerted = now_int, src_str or 'kill', zone_int, nil, nil, { }, { }, nil;
+        -- A lottery NM takes its placeholder's spot, so the next PH is due one PH respawn after it dies.
+        if (entry.kind == 'lottery' and entry.phr ~= nil) then rec.ph[0] = now_int; end
+        local next_str = '';
+        if (entry.min ~= nil) then
+            next_str = (entry.kind == 'lottery') and ('  Can pop again from %s (%s).'):fmt(os.date('%H:%M:%S', now_int + entry.min), NmDuration(entry.min))
+                or ('  Window opens %s%s.'):fmt(os.date('%H:%M:%S', now_int + entry.min),
+                    (entry.max ~= nil and entry.max ~= entry.min) and (', ends ' .. os.date('%H:%M:%S', now_int + entry.max)) or '');
+        end
+        if (config_hash.nm_alerts) then Log(('%s ToD %s.%s'):fmt(entry.name, os.date('%H:%M:%S', now_int), next_str)); end
+    else
+        rec.ph = rec.ph or { };
+        rec.phup = rec.phup or { };
+        local key_int = id_int or 0;
+        rec.ph[key_int] = now_int;
+        rec.phup[key_int] = nil;
+        rec.phalerted = nil;
+        if (config_hash.nm_alerts and rec.watch and entry.phr ~= nil) then
+            Log(('%s placeholder killed. Next pop chance at %s (%s).'):fmt(entry.name, os.date('%H:%M:%S', now_int + entry.phr), NmDuration(entry.phr)));
+        end
+    end
+    NmSaveTimes();
+end
+
+local function NmLookup(id_int, name_str, zone_int)
+    NmLoadData();
+    local hit = id_int and nm_hash.by_id[id_int] or nil;
+    if (hit ~= nil) then return hit; end
+    if (name_str == nil or zone_int == nil) then return nil; end
+    -- Not a known id: try the name, unless normal mobs share the NM's name.
+    -- (An NM whose server id is not the one we know, e.g. ids shifted, is still found by name.)
+    hit = nm_hash.by_name[zone_int .. ':' .. name_str:lower()];
+    if (hit ~= nil and not hit.entry.samename) then return hit; end
+    return nil;
+end
+
+-- Defeat message: 0x04 actor id, 0x08 target id, 0x16 target index, 0x18 message id.
+local function NmOnPacket(e)
+    if (e.size < 0x1A) then return; end
+    local ptr = ffi.cast('const uint8_t*', e.data);
+    local msg_int = ffi.cast('const uint16_t*', ptr + 0x18)[0];
+    if (not nm_defeat_msgs[msg_int]) then return; end
+    local id_int = tonumber(ffi.cast('const uint32_t*', ptr + 0x08)[0]);
+    local zone_str = GetZone();
+    if (zone_str == nil) then return; end
+    local zone_int = tonumber(zone_str);
+    local name_str = nil;
+    pcall(function ()
+        local index_int = ffi.cast('const uint16_t*', ptr + 0x16)[0];
+        name_str = AshitaCore:GetMemoryManager():GetEntity():GetName(index_int);
+    end);
+    local hit = NmLookup(id_int, name_str, zone_int);
+    if (hit ~= nil) then NmDied(hit.entry, hit.role, id_int, zone_int, 'kill'); end
+end
+
+-- Every second: NMs and PHs loaded near you. Alive -> dead is a kill; dead/absent -> alive is a pop.
+local function NmScan()
+    local now_num = os.clock();
+    if (now_num - nm_hash.last_scan < 1) then return; end
+    nm_hash.last_scan = now_num;
+    local zone_str = GetZone();
+    if (zone_str == nil) then nm_hash.seen = { }; return; end
+    local zone_int = tonumber(zone_str);
+    if (nm_hash.seen_zone ~= zone_int) then nm_hash.seen = { }; nm_hash.name_idx = { }; nm_hash.seen_zone = zone_int; end
+    NmLoadData();
+    local entries_arr = nm_hash.by_zone[zone_int];
+    if (entries_arr == nil) then return; end
+
+    local ok_bool, err = pcall(function ()
+        local entity = AshitaCore:GetMemoryManager():GetEntity();
+        local function Check(index_int, hit, id_int)
+            local loaded_bool = bit.band(entity:GetRenderFlags0(index_int) or 0, 0x200) ~= 0;
+            local hpp_int = entity:GetHPPercent(index_int) or 0;
+            local status_int = entity:GetStatus(index_int) or 0;
+            local alive_bool = loaded_bool and hpp_int > 0 and status_int ~= 2 and status_int ~= 3;
+            local dead_bool = loaded_bool and (hpp_int == 0 or status_int == 2 or status_int == 3);
+            local was = nm_hash.seen[id_int];
+            if (alive_bool and (was == nil or not was.alive)) then
+                local rec = NmRecord(hit.entry.name);
+                if (hit.role == 'nm') then
+                    local first_bool = (rec.up == nil or rec.up < (rec.tod or 0));
+                    rec.up = os.time();
+                    if (first_bool and config_hash.nm_alerts) then Log(('%s is up! (%s)'):fmt(hit.entry.name, GetZoneName(zone_str))); end
+                else
+                    rec.phup = rec.phup or { };
+                    rec.phup[id_int] = os.time();
+                end
+                NmSaveTimes();
+            elseif (dead_bool and was ~= nil and was.alive) then
+                NmDied(hit.entry, hit.role, id_int, zone_int, 'kill');
+            end
+            if (loaded_bool) then nm_hash.seen[id_int] = { alive = alive_bool, at = now_num }; end
+        end
+
+        for _, entry in ipairs(entries_arr) do
+            for _, role_str in ipairs({ 'nm', 'ph' }) do
+                for _, id_int in ipairs((role_str == 'nm' and entry.ids or entry.ph) or { }) do
+                    if (bit.band(bit.rshift(id_int, 12), 0xFFF) == zone_int) then
+                        local index_int = bit.band(id_int, 0xFFF);
+                        if (entity:GetServerId(index_int) == id_int) then
+                            Check(index_int, { entry = entry, role = role_str }, id_int);
+                        end
+                    end
+                end
+            end
+        end
+        -- Anything with an unknown id (NMs with no ids in nmdata.lua, or ids that differ on
+        -- this server, and PHs known only by name) is matched by name, every 3 seconds.
+        if (now_num - (nm_hash.last_name_scan or 0) >= 3) then
+            nm_hash.last_name_scan = now_num;
+            nm_hash.name_idx = { };
+            for index_int = 1, 1023 do
+                local name_str = entity:GetName(index_int);
+                if (name_str ~= nil and name_str ~= '') then
+                    local hit = nm_hash.by_name[zone_int .. ':' .. name_str:lower()];
+                    local id_int = entity:GetServerId(index_int);
+                    if (hit ~= nil and not hit.entry.samename and nm_hash.by_id[id_int] == nil) then
+                        nm_hash.name_idx[index_int] = { hit = hit, id = id_int };
+                    end
+                end
+            end
+        end
+        -- Those found are then checked every second like the others.
+        for index_int, found in pairs(nm_hash.name_idx or { }) do
+            if (entity:GetServerId(index_int) == found.id) then Check(index_int, found.hit, found.id); end
+        end
+    end);
+    if (not ok_bool and not nm_hash.scan_err) then nm_hash.scan_err = true; Log('NM timers scan error: ' .. tostring(err)); end
+end
+
+-- Status of one NM: text, color, seconds until the next thing (or nil), and the PH line.
+local nm_green_arr  = { 0.35, 0.95, 0.35, 1.0 };
+local nm_orange_arr = { 1.00, 0.70, 0.20, 1.0 };
+local nm_yellow_arr = { 1.00, 0.95, 0.30, 1.0 };
+local nm_grey_arr   = { 0.65, 0.65, 0.65, 1.0 };
+local nm_red_arr    = { 1.00, 0.35, 0.35, 1.0 };
+
+local function NmStatus(entry, now_int)
+    local rec = NmLoadTimes()[entry.name] or { };
+    local status_str, color_arr, due_num = 'no ToD yet', nm_grey_arr, nil;
+    if (rec.up ~= nil and rec.up >= (rec.tod or 0) and now_int - rec.up < 4 * 3600) then
+        status_str, color_arr = ('UP  (seen %s)'):fmt(os.date('%H:%M', rec.up)), nm_red_arr;
+    elseif (rec.tod ~= nil) then
+        local since_num = now_int - rec.tod;
+        if (entry.min == nil) then
+            status_str, color_arr = ('killed %s ago, window unknown'):fmt(NmDuration(since_num)), nm_grey_arr;
+        elseif (since_num < entry.min) then
+            due_num = entry.min - since_num;
+            status_str = (entry.kind == 'lottery') and ('can pop in %s'):fmt(NmDuration(due_num)) or ('window in %s'):fmt(NmDuration(due_num));
+            color_arr = nm_orange_arr;
+        elseif (entry.kind == 'lottery') then
+            status_str, color_arr = 'can pop now (lottery)', nm_green_arr;
+        elseif (entry.max ~= nil and entry.max > entry.min and since_num < entry.max) then
+            due_num = entry.max - since_num;
+            status_str, color_arr = ('WINDOW OPEN, %s left'):fmt(NmDuration(due_num)), nm_green_arr;
+        else
+            status_str, color_arr = ('due (window opened %s ago)'):fmt(NmDuration(since_num - (entry.max or entry.min))), nm_yellow_arr;
+        end
+    end
+
+    -- Placeholders: the soonest repop.
+    local ph_str, ph_due = nil, nil;
+    if (entry.kind == 'lottery') then
+        for id_int, at_int in pairs(rec.ph or { }) do
+            if ((rec.phup or { })[id_int] == nil or rec.phup[id_int] < at_int) then
+                if (entry.phr ~= nil) then
+                    local left_num = at_int + entry.phr - now_int;
+                    if (ph_due == nil or left_num < ph_due) then ph_due = left_num; end
+                end
+            end
+        end
+        local up_bool = false;
+        for id_int, at_int in pairs(rec.phup or { }) do
+            if (at_int >= ((rec.ph or { })[id_int] or 0)) then up_bool = true; end
+        end
+        if (ph_due ~= nil) then
+            ph_str = (ph_due > 0) and ('PH repops in %s'):fmt(NmDuration(ph_due)) or ('PH due %s ago'):fmt(NmDuration(-ph_due));
+        elseif (up_bool) then
+            ph_str = 'PH up';
+        elseif (entry.phr ~= nil) then
+            ph_str = ('PH respawn %s'):fmt(NmDuration(entry.phr));
+        end
+    end
+    return status_str, color_arr, due_num, ph_str, ph_due, rec;
+end
+
+-- Messages when a window opens, or a watched NM's PH is about to repop.
+local function NmTick()
+    if (not config_hash.nm_alerts) then return; end
+    local now_num = os.clock();
+    if (now_num - nm_hash.last_tick < 1) then return; end
+    nm_hash.last_tick = now_num;
+    local now_int = os.time();
+    local changed_bool = false;
+    for name_str, rec in pairs(NmLoadTimes()) do
+        local entry = nil;
+        for _, e in ipairs(NmLoadData()) do if (e.name == name_str) then entry = e; break; end end
+        if (entry ~= nil and rec.tod ~= nil and entry.min ~= nil and rec.alerted == nil and now_int >= rec.tod + entry.min
+            and now_int - (rec.tod + entry.min) < 600 and not (rec.up ~= nil and rec.up >= rec.tod)) then
+            rec.alerted = now_int;
+            changed_bool = true;
+            Log(('%s (%s): %s'):fmt(name_str, GetZoneName(tostring(rec.zone or entry.zones[1])),
+                entry.kind == 'lottery' and 'it can pop again from its placeholder now.' or 'its spawn window is open now!'));
+        end
+        if (entry ~= nil and rec.watch and entry.phr ~= nil and rec.ph ~= nil) then
+            for id_int, at_int in pairs(rec.ph) do
+                local left_num = at_int + entry.phr - now_int;
+                if (left_num <= 30 and left_num > -5 and (rec.phalerted or 0) < at_int) then
+                    rec.phalerted = now_int;
+                    changed_bool = true;
+                    Log(('%s: placeholder repops in about %ds.'):fmt(name_str, math.max(0, left_num)));
+                end
+            end
+        end
+    end
+    if (changed_bool) then NmSaveTimes(); end
+end
+
+-- Active timers for a zone, soonest first, for the line in the map window.
+local function NmZoneSummary(zone_str)
+    NmLoadData();
+    local list_arr = { };
+    local now_int = os.time();
+    for _, entry in ipairs(nm_hash.by_zone[tonumber(zone_str or '') or -1] or { }) do
+        local status_str, _, due_num, ph_str, ph_due, rec = NmStatus(entry, now_int);
+        if (rec.tod ~= nil or rec.watch or ph_due ~= nil or (rec.up ~= nil and status_str:find('UP', 1, true))) then
+            local soon_num = math.min(due_num or 1e9, (ph_due ~= nil and ph_due > 0) and ph_due or 1e9);
+            table.insert(list_arr, { text = entry.name .. ': ' .. status_str .. (ph_str and (', ' .. ph_str) or ''), soon = soon_num });
+        end
+    end
+    table.sort(list_arr, function (a, b) return a.soon < b.soon; end);
+    return list_arr;
+end
+
+local function NmTooltip(entry, rec)
+    local lines_arr = { entry.name .. ('  (%s spawn)'):fmt(entry.kind) };
+    local zones_arr = { };
+    for _, zone_int in ipairs(entry.zones or { }) do table.insert(zones_arr, GetZoneName(tostring(zone_int))); end
+    table.insert(lines_arr, 'Zone: ' .. table.concat(zones_arr, ', '));
+    table.insert(lines_arr, 'Respawn: ' .. NmWindowText(entry));
+    if (entry.kind == 'lottery') then
+        table.insert(lines_arr, ('Placeholder: %s%s'):fmt(entry.phname or '?', entry.phr and ('  (respawn ' .. NmDuration(entry.phr) .. ')') or ''));
+        if (entry.ph ~= nil and #entry.ph > 0) then
+            local ids_arr = { };
+            for _, id_int in ipairs(entry.ph) do table.insert(ids_arr, ('%d (%03X)'):fmt(id_int, bit.band(id_int, 0xFFF))); end
+            table.insert(lines_arr, 'PH ids: ' .. table.concat(ids_arr, ', '));
+        end
+    end
+    if (entry.note ~= nil) then table.insert(lines_arr, entry.note); end
+    if (rec ~= nil and rec.tod ~= nil) then
+        table.insert(lines_arr, ('Last ToD: %s (%s)'):fmt(os.date('%Y-%m-%d %H:%M:%S', rec.tod), rec.src == 'manual' and 'set by you' or 'seen'));
+    end
+    if (entry.info ~= nil and #entry.info > 0) then
+        table.insert(lines_arr, '');
+        table.insert(lines_arr, 'Wiki:');
+        for _, line_str in ipairs(entry.info) do table.insert(lines_arr, '  ' .. line_str); end
+    end
+    -- ImGui reads tooltips as format strings, so no percent signs.
+    imgui.SetTooltip((table.concat(lines_arr, '\n'):gsub('%%', ' percent')));
+end
+
+local function DrawNmWindow()
+    if (not nm_hash.open_bool[1]) then return; end
+    NmLoadData();
+    local now_int = os.time();
+    local here_str = GetZone();
+
+    imgui.SetNextWindowSize({ 760, 420 }, ImGuiCond_FirstUseEver);
+    KeepOnTop();
+    BeforeWindow('nm');
+    if (imgui.Begin('NM Timers##mapnotes_nm', nm_hash.open_bool, ImGuiWindowFlags_NoSavedSettings)) then
+        KeepOnScreen('nm');
+        for _, opt in ipairs({ { 'zone', 'This zone' }, { 'tracked', 'Tracked' }, { 'all', 'All NMs' } }) do
+            if (imgui.RadioButton(opt[2] .. '##mapnotes_nm_' .. opt[1], nm_hash.show_str == opt[1])) then nm_hash.show_str = opt[1]; end
+            imgui.SameLine();
+        end
+        imgui.PushItemWidth(200);
+        imgui.InputText('Search##mapnotes_nm_search', nm_hash.filter_arr, 64);
+        imgui.PopItemWidth();
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('NM, placeholder or zone name.'); end
+        imgui.SameLine();
+        local alerts_arr = { config_hash.nm_alerts == true };
+        if (imgui.Checkbox('Chat alerts##mapnotes_nm_alerts', alerts_arr)) then
+            config_hash.nm_alerts = alerts_arr[1];
+            state_hash.dirty_bool = true;
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Print a line in your chat log (only you see it) when an NM dies or pops,\nwhen its window opens, and 30s before a watched NM\'s placeholder repops.'); end
+
+        local query_str = (nm_hash.filter_arr[1] or ''):lower();
+        local rows_arr = { };
+        for _, entry in ipairs(nm_hash.data_arr) do
+            local rec = NmLoadTimes()[entry.name] or { };
+            local in_zone_bool = false;
+            local zone_names_arr = { };
+            for _, zone_int in ipairs(entry.zones or { }) do
+                if (tostring(zone_int) == here_str) then in_zone_bool = true; end
+                table.insert(zone_names_arr, GetZoneName(tostring(zone_int)));
+            end
+            local zone_names_str = table.concat(zone_names_arr, ', ');
+            local want_bool = (nm_hash.show_str == 'all')
+                or (nm_hash.show_str == 'zone' and in_zone_bool)
+                or (nm_hash.show_str == 'tracked' and (rec.tod ~= nil or rec.watch or next(rec.ph or { }) ~= nil));
+            if (want_bool and query_str ~= '') then
+                want_bool = entry.name:lower():find(query_str, 1, true) ~= nil or zone_names_str:lower():find(query_str, 1, true) ~= nil
+                    or (entry.phname or ''):lower():find(query_str, 1, true) ~= nil;
+            end
+            if (want_bool) then
+                local status_str, color_arr, due_num, ph_str, ph_due = NmStatus(entry, now_int);
+                table.insert(rows_arr, { entry = entry, rec = rec, zone_str = zone_names_str, status = status_str, color = color_arr,
+                    ph = ph_str, sort = (rec.watch and 0 or 1) * 1e10 + (due_num or (rec.tod and 1e8 or 1e9)) });
+            end
+        end
+        table.sort(rows_arr, function (a, b)
+            if (a.sort ~= b.sort) then return a.sort < b.sort; end
+            return a.entry.name < b.entry.name;
+        end);
+
+        imgui.Separator();
+        if (#rows_arr == 0) then
+            imgui.TextDisabled(nm_hash.show_str == 'zone' and 'No NMs with timers in this zone.' or
+                (nm_hash.show_str == 'tracked' and 'Nothing tracked yet. Kill an NM or its placeholder, or press "ToD now".' or 'No NMs match.'));
+        end
+        local col_zone, col_status, col_ph, col_btn = 200, 340, 560, 690;
+        if (#rows_arr > 0) then
+            imgui.TextDisabled('Watch / NM'); imgui.SameLine(col_zone); imgui.TextDisabled('Zone');
+            imgui.SameLine(col_status); imgui.TextDisabled('Status'); imgui.SameLine(col_ph); imgui.TextDisabled('Placeholder');
+        end
+        local clear_str, edit_name_str = nil, nil;
+        for _, row in ipairs(rows_arr) do
+            local entry, rec = row.entry, row.rec;
+            local id_str = entry.name;
+            local watch_arr = { rec.watch == true };
+            if (imgui.Checkbox('##mapnotes_nmw_' .. id_str, watch_arr)) then
+                NmRecord(entry.name).watch = watch_arr[1] or nil;
+                NmSaveTimes();
+            end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Watch: keep at the top, and get a chat alert 30s before its placeholder repops.'); end
+            imgui.SameLine();
+            imgui.TextUnformatted(entry.name);
+            if (imgui.IsItemHovered()) then NmTooltip(entry, rec); end
+            imgui.SameLine(col_zone);
+            imgui.TextDisabled(#row.zone_str > 22 and (row.zone_str:sub(1, 20) .. '..') or row.zone_str);
+            if (imgui.IsItemHovered()) then imgui.SetTooltip(row.zone_str); end
+            imgui.SameLine(col_status);
+            imgui.TextColored(row.color, row.status);
+            if (imgui.IsItemHovered()) then NmTooltip(entry, rec); end
+            imgui.SameLine(col_ph);
+            if (row.ph ~= nil) then imgui.TextUnformatted(row.ph); else imgui.TextDisabled('-'); end
+            imgui.SameLine(col_btn);
+            if (imgui.SmallButton('ToD##mapnotes_nmt_' .. id_str)) then edit_name_str = entry.name; end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Set the time of death by hand (killed now, or some minutes ago).'); end
+            if (rec.tod ~= nil or next(rec.ph or { }) ~= nil or rec.up ~= nil) then
+                imgui.SameLine();
+                if (imgui.SmallButton('X##mapnotes_nmx_' .. id_str)) then clear_str = entry.name; end
+                if (imgui.IsItemHovered()) then imgui.SetTooltip('Clear this NM\'s times.'); end
+            end
+        end
+
+        if (edit_name_str ~= nil) then
+            nm_hash.tod_edit = { name = edit_name_str, minutes = { 0 } };
+            imgui.OpenPopup('Set ToD##mapnotes_nm_tod');
+        end
+        if (ComboOpened(imgui.BeginPopup('Set ToD##mapnotes_nm_tod'))) then
+            local edit = nm_hash.tod_edit;
+            if (edit ~= nil) then
+                local entry = nil;
+                for _, e in ipairs(nm_hash.data_arr) do if (e.name == edit.name) then entry = e; break; end end
+                imgui.TextUnformatted(edit.name);
+                imgui.PushItemWidth(100);
+                imgui.InputInt('minutes ago##mapnotes_nm_ago', edit.minutes);
+                imgui.PopItemWidth();
+                edit.minutes[1] = math.max(0, edit.minutes[1] or 0);
+                local at_int = os.time() - edit.minutes[1] * 60;
+                imgui.TextDisabled('ToD ' .. os.date('%H:%M', at_int));
+                if (imgui.Button('NM killed##mapnotes_nm_set')) then
+                    local rec = NmRecord(edit.name);
+                    rec.tod, rec.src, rec.up, rec.alerted, rec.ph, rec.phup = at_int, 'manual', nil, nil, { }, { };
+                    if (entry ~= nil and entry.kind == 'lottery' and entry.phr ~= nil) then rec.ph[0] = at_int; end
+                    rec.zone = rec.zone or (entry and entry.zones[1]);
+                    NmSaveTimes();
+                    imgui.CloseCurrentPopup();
+                end
+                if (entry ~= nil and entry.kind == 'lottery') then
+                    imgui.SameLine();
+                    if (imgui.Button('Placeholder killed##mapnotes_nm_setph')) then
+                        local rec = NmRecord(edit.name);
+                        rec.ph = rec.ph or { };
+                        rec.phup = rec.phup or { };
+                        rec.ph[0] = at_int;
+                        rec.phup[0] = nil;
+                        NmSaveTimes();
+                        imgui.CloseCurrentPopup();
+                    end
+                end
+                imgui.SameLine();
+                if (imgui.Button('Cancel##mapnotes_nm_cancel')) then imgui.CloseCurrentPopup(); end
+            end
+            imgui.EndPopup();
+        end
+        if (clear_str ~= nil) then
+            local rec = NmLoadTimes()[clear_str];
+            local watch_bool = rec and rec.watch;
+            NmLoadTimes()[clear_str] = watch_bool and { watch = true } or nil;
+            NmSaveTimes();
+        end
+
+        imgui.Separator();
+        imgui.TextDisabled('Kills and pops are seen near you (and from defeat messages). Hover a name for respawn details from the wiki.');
+    end
+    imgui.End();
+end
+
 local function DrawViewer()
     if (not state_hash.viewer_open_bool[1]) then return; end
     local zone_str = state_hash.viewer_zone_str;
@@ -2052,6 +2594,9 @@ local function DrawViewer()
             state_hash.party_open_bool[1] = not state_hash.party_open_bool[1];
         end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('List where your party and alliance members are.'); end
+        imgui.SameLine();
+        if (imgui.Button('NM timers')) then nm_hash.open_bool[1] = not nm_hash.open_bool[1]; end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('NM kill times, spawn windows and placeholder repops (/mn nm).'); end
 
         -- Your coordinates, live.
         if (here_bool) then
@@ -2061,6 +2606,18 @@ local function DrawViewer()
                     my_mx ~= nil and ('(' .. GridName(my_mx, my_my) .. ')') or '(?)',
                     me_hash.x, me_hash.y, me_hash.z,
                     (my_pic_int ~= nil and #files_arr > 1) and ('   map ' .. my_pic_int) or ''));
+            end
+        end
+        -- NM timers running in this zone (soonest first).
+        local nm_list_arr = NmZoneSummary(zone_str);
+        if (#nm_list_arr > 0) then
+            local texts_arr = { };
+            for i = 1, math.min(2, #nm_list_arr) do table.insert(texts_arr, nm_list_arr[i].text); end
+            imgui.TextColored(nm_orange_arr, 'NM  ' .. table.concat(texts_arr, '   |   ') .. (#nm_list_arr > 2 and ('   (+%d)'):fmt(#nm_list_arr - 2) or ''));
+            if (imgui.IsItemHovered()) then
+                local all_arr = { };
+                for _, item in ipairs(nm_list_arr) do table.insert(all_arr, item.text); end
+                imgui.SetTooltip(table.concat(all_arr, '\n') .. '\n\nOpen NM timers (/mn nm) for more.');
             end
         end
         -- The selected note, how far it is and which map it's on.
@@ -2909,6 +3466,8 @@ local function ShowHelp()
     Log('/mn search [text]  - find notes, EXP camps and coffer spots');
     Log('/mn wiki add|remove expcamps|cureburn|bstburn|bstsolo|coffers|clamming - add or remove the wiki notes');
     Log('/mn partylist      - open or close the party locations list (also /mn pl)');
+    Log('/mn nm [name]      - open or close the NM timers (kill times, windows, placeholder repops)');
+    Log('/mn nmalerts       - toggle chat alerts for NM kills, pops and open windows');
     Log('/mn follow         - toggle keeping the map centered on you');
     Log('/mn far            - toggle asking the server where far-away party members are');
     Log('/mn route          - toggle the line to a note following walkable paths');
@@ -3003,6 +3562,18 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         if (#args_arr > 2) then state_hash.search_text_arr[1] = table.concat(args_arr, ' ', 3); end
     elseif (action_str == 'partylist' or action_str == 'pl') then
         state_hash.party_open_bool[1] = not state_hash.party_open_bool[1];
+    elseif (action_str == 'nm' or action_str == 'nms' or action_str == 'timers' or action_str == 'tod') then
+        if (#args_arr > 2) then
+            nm_hash.open_bool[1] = true;
+            nm_hash.filter_arr[1] = table.concat(args_arr, ' ', 3);
+            nm_hash.show_str = 'all';
+        else
+            nm_hash.open_bool[1] = not nm_hash.open_bool[1];
+        end
+    elseif (action_str == 'nmalerts') then
+        config_hash.nm_alerts = not config_hash.nm_alerts;
+        Save();
+        Log('NM chat alerts: ' .. tostring(config_hash.nm_alerts));
     elseif (action_str == 'where') then
         local zone_str = GetZone();
         if (zone_str == nil) then return; end
@@ -3044,11 +3615,15 @@ local function CloseTopWindow()
         state_hash.party_open_bool[1] = false;
         return true;
     end
+    if (nm_hash.open_bool[1]) then
+        nm_hash.open_bool[1] = false;
+        return true;
+    end
     return false;
 end
 
 local function AnyWindowOpen()
-    return state_hash.edit_hash ~= nil or state_hash.viewer_open_bool[1] or state_hash.party_open_bool[1] or state_hash.search_open_bool[1];
+    return state_hash.edit_hash ~= nil or state_hash.viewer_open_bool[1] or state_hash.party_open_bool[1] or state_hash.search_open_bool[1] or nm_hash.open_bool[1];
 end
 
 local vk_escape_int  = 0x1B;
@@ -3111,11 +3686,14 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     PlacePendingNotes(GetZone());
     if (state_hash.viewer_open_bool[1]) then PlacePendingNotes(state_hash.viewer_zone_str); end
     RequestFarSpots();
+    NmScan();
+    NmTick();
     if (not typing_bool) then
         DrawViewer();
         DrawMinimap();
         DrawPartyWindow();
         DrawSearchWindow();
+        DrawNmWindow();
         DrawEditor();
     end
     UpdateHudHiding();
@@ -3127,6 +3705,7 @@ end);
 -- Where far-away party and alliance members are (answer to the map's request).
 -- 0x04 server id (uint32), 0x08 zone (int16), 0x0C x, 0x10 height, 0x14 y (floats).
 ashita.events.register('packet_in', 'mapnotes_packet_in_cb', function (e)
+    if (e.id == 0x029) then pcall(NmOnPacket, e); return; end
     if (e.id ~= 0xA0 or e.size < 0x18) then return; end
     pcall(function ()
         local ptr = ffi.cast('const uint8_t*', e.data);
