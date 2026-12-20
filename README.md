@@ -50,7 +50,7 @@ In the map window:
 | Typing in the game's chat line | Map Notes windows step aside so the chat shows, and come back when you finish typing (`/mn typing` turns this off) |
 | **100%** | Put the map back to its normal size |
 | **Escape**, or **B** on an Xbox controller | One press closes the note editor, then the map window, then the party list. B can be turned off in the manager. |
-| Checkboxes under the map buttons | Each kind of pin or dot has a colored checkbox: untick it to hide that kind on both maps (wiki sets, **Recorded paths**, **Enemies**, **NPCs**, **Players**, **Party**, **Alliance**, **Grid above me**) |
+| Checkboxes under the map buttons | Each kind of pin or dot has a colored checkbox. The pin kinds (**Your notes**, each wiki set such as **EXP camps**, **Coffer spots** or **Clamming points**, and **Recorded paths** with their trail, dots and pins) are shown or hidden **per map**: untick one and it hides on that zone's map only, on both the full map and the minimap. The notes manager (`/mn`) sets them for all maps at once. The dots (**Enemies**, **NPCs**, **Players**, **Party**, **Alliance**) and **Grid above me** apply everywhere |
 | **Style** next to Grid above me | Pick the grid square's text color, text size, height above your arrow, a dark edge around the letters and a dark box behind it. **Reset** puts it back to gold, size 14 |
 
 ### Xbox controller on the full map
@@ -143,7 +143,7 @@ Click **Record path** (in the map window or the manager) or type `/mn rec` to re
 - **Pause** / **Resume** stops and starts the dots. Pick the path color, then type the note's name and details.
 - If you change zones, the part in the old zone is saved and recording goes on in the new zone as "(part 2)" and so on.
 - Click **Save note** when you're done. The note's pin sits at the start of the path with the name and details, the path stays on the map as a trail of dots, and each mark becomes its own pin. **Cancel** throws the recording away.
-- Saved paths show or hide together with the **Recorded paths** checkbox (under the map buttons, in the minimap's **Dots** menu, in the manager, or `/mn paths`), like the other kinds of dots. The one you're recording always shows.
+- Saved paths (trail, dots and pins) show or hide with the **Recorded paths** checkbox, like coffer spots or EXP camps. The checkbox under the map buttons or in the minimap's **Dots** menu sets just that zone's map; the one in the manager (or `/mn paths`) sets all maps. The path you're recording always shows.
 
 | Command | What it does |
 | --- | --- |

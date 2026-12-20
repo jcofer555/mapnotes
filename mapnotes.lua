@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.37';
+addon.version   = '2.38';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -118,6 +118,10 @@ local default_settings_hash = T{
     show_npcs   = true,     -- purple dots for NPCs near you
     show_pcs    = true,     -- white dots for other players near you
     show_paths  = true,     -- recorded paths (their trail and pins) on the maps
+    show_mine   = true,     -- your own notes' pins on the maps
+    -- zone_kinds[zone_str][kind] = true/false: show or hide a kind of pin on that map only
+    -- (kind = 'mine', 'paths' or a wiki set key). Not set = follow the all-maps setting.
+    zone_kinds  = T{ },
     grid_on_me  = true,     -- your grid square (like J-6) shown above your marker
     grid_color  = 'gold',   -- its text color: gold or one of the pin colors
     grid_size   = 14,       -- its text size
@@ -1121,31 +1125,73 @@ function pos_hash.DrawGridStyle()
     if (changed_bool) then state_hash.dirty_bool = true; end
 end
 
--- Pins left off the map: waiting for their floor, a wiki set you hid, or recorded paths you hid.
-function pos_hash.NoteHidden(note_hash)
+-- Which kind of pin a note is: a wiki set key, 'paths' (Record path) or 'mine'.
+function pos_hash.NoteKind(note_hash)
+    if (note_hash.guide ~= nil) then return note_hash.guide; end
+    if (type(note_hash.group) == 'string' and note_hash.group:sub(1, 1) == 'r') then return 'paths'; end
+    return 'mine';
+end
+
+-- Is a kind of pin shown on all maps (the manager's setting)?
+function pos_hash.KindShownAll(kind_str)
+    if (kind_str == 'paths') then return config_hash.show_paths ~= false; end
+    if (kind_str == 'mine') then return config_hash.show_mine ~= false; end
+    return not config_hash.guides_hidden[kind_str];
+end
+
+-- Is a kind of pin shown on this map? A choice made on the map wins over the all-maps one.
+function pos_hash.KindShown(kind_str, zone_str)
+    local zone_hash = zone_str ~= nil and (config_hash.zone_kinds or { })[zone_str] or nil;
+    if (zone_hash ~= nil and zone_hash[kind_str] ~= nil) then return zone_hash[kind_str] == true; end
+    return pos_hash.KindShownAll(kind_str);
+end
+
+function pos_hash.SetKindShown(kind_str, zone_str, shown_bool)
+    config_hash.zone_kinds = config_hash.zone_kinds or T{ };
+    config_hash.zone_kinds[zone_str] = config_hash.zone_kinds[zone_str] or T{ };
+    -- Same as the all-maps setting: no need to remember it for this map.
+    if (shown_bool == pos_hash.KindShownAll(kind_str)) then shown_bool = nil; end
+    config_hash.zone_kinds[zone_str][kind_str] = shown_bool;
+    state_hash.dirty_bool = true;
+end
+
+-- The manager's all-maps switch: it also clears the per-map choices for that kind.
+function pos_hash.SetKindAll(kind_str, shown_bool)
+    if (kind_str == 'paths') then config_hash.show_paths = shown_bool;
+    elseif (kind_str == 'mine') then config_hash.show_mine = shown_bool;
+    else config_hash.guides_hidden[kind_str] = not shown_bool; end
+    for _, zone_hash in pairs(config_hash.zone_kinds or { }) do zone_hash[kind_str] = nil; end
+    state_hash.dirty_bool = true;
+end
+
+-- Pins left off the map: waiting for their floor, or a kind you hid (on this map or all maps).
+function pos_hash.NoteHidden(note_hash, zone_str)
     if (note_hash.pending and not note_hash.guess) then return true; end
-    if (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide]) then return true; end
-    if (not config_hash.show_paths and type(note_hash.group) == 'string' and note_hash.group:sub(1, 1) == 'r') then return true; end
-    return false;
+    return not pos_hash.KindShown(pos_hash.NoteKind(note_hash), zone_str);
 end
 
 -- Every kind of dot or pin with its color and a checkbox to show or hide it.
 -- flow_bool: put them side by side, wrapping when the line is full (the map's legend);
 -- otherwise one per line (the minimap's menu).
-function pos_hash.DrawDotToggles(id_str, flow_bool)
+function pos_hash.DrawDotToggles(id_str, flow_bool, zone_str)
     local items_arr = { };
     local function Add(label_str, color_arr, get_func, set_func, tip_str)
         table.insert(items_arr, { label = label_str, color = color_arr, get = get_func, set = set_func, tip = tip_str });
         return items_arr[#items_arr];
     end
     local function Flag(key_str) return function () return config_hash[key_str] == true; end, function (v) config_hash[key_str] = v; end; end
-    for _, key_str in ipairs(guide_order_arr) do
-        Add(guide_label_hash[key_str], guide_color_hash[key_str],
-            function () return not config_hash.guides_hidden[key_str]; end,
-            function (v) config_hash.guides_hidden[key_str] = not v; end);
+    -- Pins: shown or hidden on this map only (the notes manager sets all maps at once).
+    local map_tip_str = '\n(This map only. The notes manager, /mn, sets all maps.)';
+    local function Kind(kind_str, label_str, color_arr, tip_str)
+        Add(label_str, color_arr,
+            function () return pos_hash.KindShown(kind_str, zone_str); end,
+            function (v) if (zone_str ~= nil) then pos_hash.SetKindShown(kind_str, zone_str, v); else pos_hash.SetKindAll(kind_str, v); end end,
+            (tip_str or ('Show the ' .. label_str .. ' pins.')) .. (zone_str ~= nil and map_tip_str or ''));
     end
-    local g, s = Flag('show_paths');  Add('Recorded paths', dot_color_hash.red, g, s, 'Trails and pins you saved with Record path.');
-    g, s = Flag('show_mobs');         Add('Enemies', pos_hash.ent_colors.mob, g, s);
+    Kind('mine', 'Your notes', pin_color_arr, 'Show your own notes.');
+    for _, key_str in ipairs(guide_order_arr) do Kind(key_str, guide_label_hash[key_str], guide_color_hash[key_str]); end
+    Kind('paths', 'Recorded paths', dot_color_hash.red, 'Show the trails, dots and pins you saved with Record path.');
+    local g, s = Flag('show_mobs');         Add('Enemies', pos_hash.ent_colors.mob, g, s);
     g, s = Flag('show_npcs');         Add('NPCs', pos_hash.ent_colors.npc, g, s);
     g, s = Flag('show_pcs');          Add('Players', pos_hash.ent_colors.pc, g, s, 'Other players near you (not in your party).');
     g, s = Flag('show_party');        Add('Party', party_color_arr, g, s);
@@ -2425,7 +2471,7 @@ local function DrawPaths(zone_str, floor_int, files_int, origin_x, origin_y, sid
     local draw_list = imgui.GetWindowDrawList();
     if (draw_list == nil) then return; end
     for _, note_hash in pairs(GetNotes(zone_str)) do
-        if (type(note_hash.path) == 'table' and not pos_hash.NoteHidden(note_hash)) then
+        if (type(note_hash.path) == 'table' and not pos_hash.NoteHidden(note_hash, zone_str)) then
             rec_cfg.DrawTrail(draw_list, note_hash.path, floor_int, files_int, origin_x, origin_y, side_num, dot_color_hash[note_hash.color or ''] or pin_color_arr);
         end
     end
@@ -2721,7 +2767,7 @@ local function DrawViewerNotePicker(zone_str, floors_int)
             local note_hash = notes_hash[id_str];
             local text_str = (note_hash.text:gsub('%s+', ' '):sub(1, 40));
             if (text_str == '') then text_str = '(empty)'; end
-            if (pos_hash.NoteHidden(note_hash)) then
+            if (pos_hash.NoteHidden(note_hash, zone_str)) then
                 goto continue;
             end
             if (floors_int > 1) then text_str = ('%s  [map %d]'):fmt(text_str, note_hash.floor or 1); end
@@ -3485,8 +3531,7 @@ local function DrawViewer()
 
         local tex_hash = files_arr[floor_int] ~= nil and LoadTexture(files_arr[floor_int]) or nil;
         -- Which pin or dot is which; untick one to hide that kind on both maps.
-        imgui.TextColored(pin_color_arr, 'o'); imgui.SameLine(0, 2); imgui.TextDisabled('your notes'); imgui.SameLine();
-        pos_hash.DrawDotToggles('viewer', true);
+        pos_hash.DrawDotToggles('viewer', true, zone_str);
 
         local pending_int = CountPending(zone_str);
         if (pending_int > 0 and #files_arr > 0) then
@@ -3654,7 +3699,7 @@ local function DrawViewer()
             for _, id_str in ipairs(GetSortedIds(notes_hash)) do
                 local note_floor_int = notes_hash[id_str].floor or 1;
                 local note_hash = notes_hash[id_str];
-                local hidden_bool = pos_hash.NoteHidden(note_hash);
+                local hidden_bool = pos_hash.NoteHidden(note_hash, zone_str);
                 if (not hidden_bool and (#files_arr <= 1 or note_floor_int == floor_int)) then table.insert(ids_arr, id_str); end
             end
 
@@ -3844,7 +3889,7 @@ local function DrawMinimap()
         if (imgui.SmallButton('Dots##mapnotes_mini_dots')) then imgui.OpenPopup('##mapnotes_mini_dots_menu'); end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Choose what shows: enemies, NPCs, players, party, recorded paths,\nyour grid square above your arrow...'); end
         if (ComboOpened(imgui.BeginPopup('##mapnotes_mini_dots_menu'))) then
-            pos_hash.DrawDotToggles('mini', false);
+            pos_hash.DrawDotToggles('mini', false, zone_str);
             imgui.EndPopup();
         end
         imgui.SameLine(0, 3);
@@ -3906,7 +3951,7 @@ local function DrawMinimap()
                 local notes_hash = GetNotes(zone_str);
                 for _, id_str in ipairs(GetSortedIds(notes_hash)) do
                     local note_hash = notes_hash[id_str];
-                    local hidden_bool = pos_hash.NoteHidden(note_hash);
+                    local hidden_bool = pos_hash.NoteHidden(note_hash, zone_str);
                     if (not hidden_bool and (#files_arr <= 1 or (note_hash.floor or 1) == floor_int)) then
                         local x_num = origin_x + note_hash.mx * side_num;
                         local y_num = origin_y + note_hash.my * side_num;
@@ -4067,10 +4112,9 @@ local function DrawSearchWindow()
     if (open_hash ~= nil) then
         local note_hash = open_hash.note;
         -- Make sure its set is visible and open the note so it's easy to spot.
-        if (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide]) then
-            config_hash.guides_hidden[note_hash.guide] = false;
+        if (not pos_hash.KindShown(pos_hash.NoteKind(note_hash), open_hash.zone_str)) then
+            pos_hash.SetKindShown(pos_hash.NoteKind(note_hash), open_hash.zone_str, true);
         end
-        if (type(note_hash.group) == 'string' and note_hash.group:sub(1, 1) == 'r') then config_hash.show_paths = true; end
         local placed_bool = not note_hash.pending or note_hash.guess;
         if (placed_bool) then note_hash.shown = true; end
         state_hash.dirty_bool = true;
@@ -4233,10 +4277,10 @@ local function DrawManager()
                 local count_int = CountGuideNotes(key_str);
                 local pins_arr  = { not config_hash.guides_hidden[key_str] };
                 if (imgui.Checkbox(('%s (%d)##mapnotes_guide_%s'):fmt(GetGuideName(key_str), count_int, key_str), pins_arr)) then
-                    config_hash.guides_hidden[key_str] = not pins_arr[1];
+                    pos_hash.SetKindAll(key_str, pins_arr[1]);
                     Save();
                 end
-                if (imgui.IsItemHovered()) then imgui.SetTooltip('Show these pins on the map'); end
+                if (imgui.IsItemHovered()) then imgui.SetTooltip('Show these pins on every map (the checkboxes on a map set just that map)'); end
                 imgui.SameLine();
                 if (count_int > 0) then
                     if (imgui.SmallButton('Remove##mapnotes_guide_rm_' .. key_str)) then
@@ -4250,12 +4294,19 @@ local function DrawManager()
                 end
             end
         end
-        local paths_arr = { config_hash.show_paths == true };
+        local paths_arr = { config_hash.show_paths ~= false };
         if (imgui.Checkbox('Recorded paths##mapnotes_mgr_paths', paths_arr)) then
-            config_hash.show_paths = paths_arr[1];
+            pos_hash.SetKindAll('paths', paths_arr[1]);
             Save();
         end
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('Show the trails and pins you saved with Record path'); end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Show the trails and pins you saved with Record path, on every map'); end
+        imgui.SameLine();
+        local mine_arr = { config_hash.show_mine ~= false };
+        if (imgui.Checkbox('Your notes##mapnotes_mgr_mine', mine_arr)) then
+            pos_hash.SetKindAll('mine', mine_arr[1]);
+            Save();
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Show your own notes on every map'); end
 
         imgui.Separator();
         local zone_str = DrawZonePicker();
@@ -4468,6 +4519,7 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         local key_str = (action_str == 'follow' and 'follow_me') or (action_str == 'far' and 'far_party') or (action_str == 'route' and 'walk_route') or (action_str == 'typing' and 'hide_typing')
                      or (action_str == 'grid' and 'grid_on_me') or (action_str == 'pad' and 'pad_map') or ('show_' .. action_str);
         config_hash[key_str] = not config_hash[key_str];
+        if (key_str == 'show_paths') then pos_hash.SetKindAll('paths', config_hash.show_paths ~= false); end
         Save();
         Log(('%s: %s'):fmt(key_str, tostring(config_hash[key_str])));
     elseif (action_str == 'wiki' and (args_arr[3] == 'add' or args_arr[3] == 'remove') and GetGuides()[args_arr[4] or ''] ~= nil) then
