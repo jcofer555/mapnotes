@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.36';
+addon.version   = '2.37';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -119,6 +119,11 @@ local default_settings_hash = T{
     show_pcs    = true,     -- white dots for other players near you
     show_paths  = true,     -- recorded paths (their trail and pins) on the maps
     grid_on_me  = true,     -- your grid square (like J-6) shown above your marker
+    grid_color  = 'gold',   -- its text color: gold or one of the pin colors
+    grid_size   = 14,       -- its text size
+    grid_outline = true,    -- dark edge around the letters
+    grid_bg     = false,    -- dark box behind it
+    grid_offset = 26,       -- how far above your arrow (pixels)
     pad_map     = true,     -- an Xbox controller moves, zooms and flips the full map while it's open
 };
 
@@ -1054,11 +1059,66 @@ function pos_hash.DrawMe(draw_list, cx, cy, yaw_num, mx_num, my_num)
     for i = 1, 4 do draw_list:AddLine(pts_arr[i], pts_arr[i + 1], black_int, 3); end
     draw_list:AddTriangleFilled(tip, left, notch, ToColor(me_color_arr));
     draw_list:AddTriangleFilled(tip, notch, rgt, ToColor(me_color_arr));
-    if (config_hash.grid_on_me and mx_num ~= nil) then
-        local text_str = GridName(mx_num, my_num);
-        local w_num = GetPair(imgui.CalcTextSize(text_str));
-        pos_hash.OutlinedText(draw_list, cx - (w_num or 20) / 2, cy - 26, text_str, ToColor(me_color_arr));
+    if (config_hash.grid_on_me and mx_num ~= nil) then pos_hash.DrawGridLabel(draw_list, cx, cy, GridName(mx_num, my_num)); end
+end
+
+-- The grid square above your arrow, in the style you picked (color, size, edge, box, height).
+pos_hash.grid_colors_arr = { 'gold', 'white', 'yellow', 'orange', 'red', 'pink', 'purple', 'blue', 'cyan', 'green', 'black' };
+function pos_hash.GridColor()
+    return dot_color_hash[config_hash.grid_color or ''] or me_color_arr;
+end
+function pos_hash.DrawGridLabel(draw_list, cx, cy, text_str)
+    local pushed_bool = PushTextSize(Clamp(config_hash.grid_size or 14, 8, 32));
+    local ok_bool, err = pcall(function ()
+        local w_num, h_num = GetPair(imgui.CalcTextSize(text_str));
+        w_num, h_num = w_num or 20, h_num or 14;
+        local x = cx - w_num / 2;
+        local y = cy - (config_hash.grid_offset or 26) - h_num / 2;
+        if (config_hash.grid_bg) then
+            draw_list:AddRectFilled({ x - 4, y - 2 }, { x + w_num + 4, y + h_num + 2 }, ToColor({ 0, 0, 0, 0.65 }), 4);
+        end
+        if (config_hash.grid_outline ~= false) then
+            pos_hash.OutlinedText(draw_list, x, y, text_str, ToColor(pos_hash.GridColor()));
+        else
+            draw_list:AddText({ x, y }, ToColor(pos_hash.GridColor()), text_str);
+        end
+    end);
+    PopTextSize(pushed_bool);
+    if (not ok_bool) then error(err); end
+end
+
+-- Settings for that label (the Style button next to "Grid above me").
+function pos_hash.DrawGridStyle()
+    local changed_bool = false;
+    imgui.TextUnformatted('Grid above me');
+    imgui.PushItemWidth(130);
+    if (ComboOpened(imgui.BeginCombo('Color##mapnotes_grid_color', config_hash.grid_color or 'gold'))) then
+        for _, key_str in ipairs(pos_hash.grid_colors_arr) do
+            imgui.TextColored(dot_color_hash[key_str] or me_color_arr, 'o');
+            imgui.SameLine(0, 4);
+            if (imgui.Selectable(key_str .. '##mapnotes_grid_c_' .. key_str, config_hash.grid_color == key_str)) then
+                config_hash.grid_color = key_str;
+                changed_bool = true;
+            end
+        end
+        imgui.EndCombo();
     end
+    local size_arr = { Clamp(config_hash.grid_size or 14, 8, 32) };
+    if (imgui.SliderInt('Text size##mapnotes_grid_size', size_arr, 8, 32)) then config_hash.grid_size = size_arr[1]; changed_bool = true; end
+    local off_arr = { Clamp(config_hash.grid_offset or 26, 10, 60) };
+    if (imgui.SliderInt('Height##mapnotes_grid_off', off_arr, 10, 60)) then config_hash.grid_offset = off_arr[1]; changed_bool = true; end
+    if (imgui.IsItemHovered()) then imgui.SetTooltip('How far above your arrow it sits.'); end
+    imgui.PopItemWidth();
+    local edge_arr = { config_hash.grid_outline ~= false };
+    if (imgui.Checkbox('Dark edge##mapnotes_grid_edge', edge_arr)) then config_hash.grid_outline = edge_arr[1]; changed_bool = true; end
+    imgui.SameLine();
+    local bg_arr = { config_hash.grid_bg == true };
+    if (imgui.Checkbox('Box behind##mapnotes_grid_bg', bg_arr)) then config_hash.grid_bg = bg_arr[1]; changed_bool = true; end
+    if (imgui.Button('Reset##mapnotes_grid_reset')) then
+        config_hash.grid_color, config_hash.grid_size, config_hash.grid_outline, config_hash.grid_bg, config_hash.grid_offset = 'gold', 14, true, false, 26;
+        changed_bool = true;
+    end
+    if (changed_bool) then state_hash.dirty_bool = true; end
 end
 
 -- Pins left off the map: waiting for their floor, a wiki set you hid, or recorded paths you hid.
@@ -1076,6 +1136,7 @@ function pos_hash.DrawDotToggles(id_str, flow_bool)
     local items_arr = { };
     local function Add(label_str, color_arr, get_func, set_func, tip_str)
         table.insert(items_arr, { label = label_str, color = color_arr, get = get_func, set = set_func, tip = tip_str });
+        return items_arr[#items_arr];
     end
     local function Flag(key_str) return function () return config_hash[key_str] == true; end, function (v) config_hash[key_str] = v; end; end
     for _, key_str in ipairs(guide_order_arr) do
@@ -1089,7 +1150,7 @@ function pos_hash.DrawDotToggles(id_str, flow_bool)
     g, s = Flag('show_pcs');          Add('Players', pos_hash.ent_colors.pc, g, s, 'Other players near you (not in your party).');
     g, s = Flag('show_party');        Add('Party', party_color_arr, g, s);
     g, s = Flag('show_alliance');     Add('Alliance', alliance_color_arr, g, s);
-    g, s = Flag('grid_on_me');        Add('Grid above me', me_color_arr, g, s, 'Show your grid square (like J-6) above your arrow.');
+    g, s = Flag('grid_on_me');        Add('Grid above me', pos_hash.GridColor(), g, s, 'Show your grid square (like J-6) above your arrow.').style = true;
 
     for i, item in ipairs(items_arr) do
         if (flow_bool and i > 1) then
@@ -1107,6 +1168,17 @@ function pos_hash.DrawDotToggles(id_str, flow_bool)
             state_hash.dirty_bool = true;
         end
         if (item.tip ~= nil and imgui.IsItemHovered()) then imgui.SetTooltip(item.tip); end
+        if (item.style) then
+            -- Its look: color, size, edge, box, height.
+            imgui.SameLine(0, 4);
+            local popup_str = '##mapnotes_grid_style_' .. id_str;
+            if (imgui.SmallButton('Style##mapnotes_grid_style_btn_' .. id_str)) then imgui.OpenPopup(popup_str); end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Color, size and look of the grid square above your arrow.'); end
+            if (ComboOpened(imgui.BeginPopup(popup_str))) then
+                pos_hash.DrawGridStyle();
+                imgui.EndPopup();
+            end
+        end
     end
 end
 

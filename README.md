@@ -49,6 +49,7 @@ In the map window:
 | **100%** | Put the map back to its normal size |
 | **Escape**, or **B** on an Xbox controller | One press closes the note editor, then the map window, then the party list. B can be turned off in the manager. |
 | Checkboxes under the map buttons | Each kind of pin or dot has a colored checkbox: untick it to hide that kind on both maps (wiki sets, **Recorded paths**, **Enemies**, **NPCs**, **Players**, **Party**, **Alliance**, **Grid above me**) |
+| **Style** next to Grid above me | Pick the grid square's text color, text size, height above your arrow, a dark edge around the letters and a dark box behind it. **Reset** puts it back to gold, size 14 |
 
 ### Xbox controller on the full map
 
