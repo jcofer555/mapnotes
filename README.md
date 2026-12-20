@@ -119,7 +119,7 @@ Click **Record note** (in the map window or the manager) or type `/mn rec` to bu
 2. Drop dots. **At my spot** drops one where you're standing. Tick **Click the map to drop dots** and every click on an empty spot of the map window drops one there. Recorded dots show on the map and minimap, numbered, with a pulsing ring until you save.
 3. Type the note's name.
 4. Type its details.
-5. Click **Save note**.
+5. Click **Save note** when you are done.
 
 Each dot can have its own short label and color, and can be removed, in the list of dots. Each dot is saved as a pin in its color, with the name (and its label, or "1 of 3") on the first line and the details under it. Click a pin to read it. Closing the window keeps the recording going; `/mn rec` opens it again and **Cancel** throws it away.
 

@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.32';
+addon.version   = '2.33';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1236,9 +1236,18 @@ local function DrawDashedPath(draw_list, pts, color_int, edge_int)
                 local dx, dy = q[1] - p[1], q[2] - p[2];
                 local len_num = math.sqrt(dx * dx + dy * dy);
                 local d_num = 0;
-                while (d_num < len_num) do
+                local steps_int = 0;    -- safety net: a line never takes more than this many pieces
+                while (d_num < len_num and steps_int < 4000) do
+                    steps_int = steps_int + 1;
                     local in_dash_bool = phase_num < dash_num;
                     local left_num = in_dash_bool and (dash_num - phase_num) or (dash_num + gap_num - phase_num);
+                    -- Rounding can leave a sliver so small that adding it doesn't move d_num at all,
+                    -- which used to loop forever and freeze the game. Skip to the next dash or gap instead.
+                    if (left_num < 0.001 or d_num + left_num <= d_num) then
+                        phase_num = in_dash_bool and dash_num or 0;
+                        in_dash_bool = phase_num < dash_num;
+                        left_num = in_dash_bool and dash_num or gap_num;
+                    end
                     local e_num = math.min(len_num, d_num + left_num);
                     if (in_dash_bool and e_num > d_num) then
                         local p1 = { p[1] + dx * d_num / len_num, p[2] + dy * d_num / len_num };
@@ -1960,13 +1969,13 @@ local function DrawRecorder()
         imgui.SameLine();
         imgui.TextUnformatted(GetZoneName(rec_hash.zone_str));
 
-        imgui.TextUnformatted('1. Dot color:');
+        imgui.TextUnformatted('Dot color:');
         imgui.SameLine();
         if (DrawColorPicker('mapnotes_rec_color', rec_hash.color_str, false)) then
             rec_hash.color_str = state_hash.picked_color_str or rec_hash.color_str;
         end
 
-        imgui.TextUnformatted('2. Drop a dot:');
+        imgui.TextUnformatted('Drop a dot:');
         imgui.SameLine();
         here_bool = imgui.Button('At my spot##mapnotes_rec_here');
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Drops a dot where you are standing (/mn rec dot [color]).'); end
@@ -1978,12 +1987,12 @@ local function DrawRecorder()
         end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('While on, each click on an empty spot of the map window drops a dot there.'); end
 
-        imgui.TextUnformatted('3. Name:');
+        imgui.TextUnformatted('Name:');
         imgui.SameLine();
         imgui.PushItemWidth(300);
         imgui.InputText('##mapnotes_rec_name', rec_hash.name_arr, 128);
         imgui.PopItemWidth();
-        imgui.TextUnformatted('4. Details:');
+        imgui.TextUnformatted('Details:');
         imgui.InputTextMultiline('##mapnotes_rec_details', rec_hash.details_arr, max_text_int, { 380, 70 });
 
         imgui.Separator();
@@ -2010,7 +2019,8 @@ local function DrawRecorder()
         end
 
         imgui.Separator();
-        save_bool = imgui.Button('5. Save note');
+        save_bool = imgui.Button('Save note##mapnotes_rec_save');
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Done: saves the name, details and dots as pins on the map\nand closes this window (/mn rec save).'); end
         imgui.SameLine();
         if (imgui.Button('Show map##mapnotes_rec_map')) then ShowZoneMap(rec_hash.zone_str); end
         imgui.SameLine();
