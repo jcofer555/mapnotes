@@ -1,5 +1,7 @@
 # mapnotes
 
+By **jcofer555**
+
 An Ashita v4 addon for HorizonXI that lets you pin your own notes to zone maps. It also keeps NM kill times, spawn windows and placeholder repop timers.
 
 Each note is a pin on the zone's map. A note's text stays hidden until you click its pin, so the map stays clean. You can drag pins around, show or hide notes one at a time or all at once, and browse the map of any zone, not just the one you're in.
