@@ -111,29 +111,24 @@ Type `/mn nm` (or press **NM timers** in the map window) to open the NM Timers w
 
 Times are saved for all your characters in `HorizonXI\Game\config\addons\mapnotes\nm_times.lua`, using your PC's clock. Only kills near you (or ones you enter) are known. Respawn times come from the HorizonXI wiki; where the wiki has none, LandSandBoat's values are used and the tooltip says so. Entity and placeholder ids come from LandSandBoat's zone data.
 
-## Recording a note with pins
+## Recording a path
 
-Click **Record note** (in the map window or the manager) or type `/mn rec` to build one note with several colored pins, step by step. The **Record Note** window walks you through it:
+Click **Record path** (in the map window or the manager) or type `/mn rec` to record the way you walk as a note. While it records:
 
-1. Pick a dot color: red, blue, green, yellow, orange, purple, pink, cyan, white or black.
-2. Drop dots. **At my spot** drops one where you're standing. Tick **Click the map to drop dots** and every click on an empty spot of the map window drops one there. Recorded dots show on the map and minimap, numbered, with a pulsing ring until you save.
-3. Type the note's name.
-4. Type its details.
-5. Click **Save note** when you are done.
-
-Each dot can have its own short label and color, and can be removed, in the list of dots. Each dot is saved as a pin in its color, with the name (and its label, or "1 of 3") on the first line and the details under it. Click a pin to read it. Closing the window keeps the recording going; `/mn rec` opens it again and **Cancel** throws it away.
-
-You can do the same from the chat line:
+- A dot drops every 2 seconds while you move, so the dots trace your path. No dots drop while you stand still.
+- To mark an NPC, door, ??? or anything else to interact with, target it and press **Mark target** (or type `/mn rec mark`). It drops a yellow numbered pin on it, labeled "Talk to / use <name>". You can change the label in the window, for example to "Trade the key". With nothing targeted, it marks your own spot.
+- **Pause** / **Resume** stops and starts the dots. Pick the path color, then type the note's name and details.
+- If you change zones, the part in the old zone is saved and recording goes on in the new zone as "(part 2)" and so on.
+- Click **Save note** when you're done. The note's pin sits at the start of the path with the name and details, the path stays on the map as a trail of dots, and each mark becomes its own pin. **Cancel** throws the recording away.
 
 | Command | What it does |
 | --- | --- |
-| `/mn rec` | Start recording, or open the Record Note window again |
-| `/mn rec dot [color]` | Drop a dot where you stand, optionally in a color |
-| `/mn rec color <color>` | Set the color for the next dots |
-| `/mn rec click` | Turn click-the-map-to-drop-dots on or off |
-| `/mn rec name <text>` | Set the note's name |
-| `/mn rec details <text>` | Set the note's details |
-| `/mn rec undo` | Remove the last dot |
+| `/mn rec` | Start recording, or open the Record Path window again |
+| `/mn rec mark [what to do]` | Mark your target (or your spot), optionally with a label |
+| `/mn rec undo` | Remove the last mark |
+| `/mn rec pause` / `/mn rec resume` | Pause or resume the dots |
+| `/mn rec name <text>` / `/mn rec details <text>` | Set the note's name or details |
+| `/mn rec color <color>` | Path color: red, blue, green, yellow, orange, purple, pink, cyan, white or black |
 | `/mn rec save` / `/mn rec cancel` | Save the note, or throw the recording away |
 
 Any of your own notes can get a pin color in the note editor.
@@ -170,7 +165,7 @@ The note editor lets you:
 | `/mn map` | Open or close the map for your current zone |
 | `/mn mini` | Turn the minimap on or off |
 | `/mn add [text]` | Add a note in your current zone. Without text, it opens the editor |
-| `/mn rec` | Record a note with colored pins (see Recording a note with pins) |
+| `/mn rec` | Record your path as a note (see Recording a path) |
 | `/mn show` / `/mn hide` | Show or hide every note in your current zone |
 | `/mn size <8-48>` | Set the default note text size |
 | `/mn autoopen` | Turn "use this map instead of the game map" on or off |

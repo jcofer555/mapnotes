@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.33';
+addon.version   = '2.34';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1825,217 +1825,324 @@ local function DrawColorPicker(id_str, current_str, allow_default_bool)
 end
 
 ---------------------------------------------------------------------------
--- Note recorder: build one note with several colored pins step by step.
--- /mn rec (or the Record note button) starts it; drop dots at your spot or by
--- clicking the map, pick colors, type a name and details, then Save.
+-- Note recorder: records the path you walk as a trail of dots (one every
+-- 2 seconds while you move, none while you stand still), plus marks for the
+-- NPCs, doors and other things to interact with along the way. Saved as one
+-- note (its pin at the start of the path) with the trail, and a pin per mark.
 ---------------------------------------------------------------------------
+local rec_cfg = {
+    every_secs   = 2,       -- a dot every 2 seconds while you move
+    min_move_num = 1.5,     -- yalms you must have moved since the last dot
+    max_dots_int = 3000,
+    mark_color   = 'yellow',
+};
+
+function rec_cfg.NewRecording(zone_str, from_hash)
+    return {
+        zone_str    = zone_str,
+        name_arr    = { from_hash and from_hash.name_arr[1] or '' },
+        details_arr = { from_hash and from_hash.details_arr[1] or '' },
+        color_str   = from_hash and from_hash.color_str or 'red',
+        dots_arr    = { },          -- { mx, my, floor, x, y }
+        marks_arr   = { },          -- { mx, my, floor, label_arr }
+        paused_bool = false,
+        last_at     = 0,
+        part_int    = from_hash and (from_hash.part_int + 1) or 1,
+        open_arr    = { true },
+    };
+end
+
 local function RecStart(zone_str)
     if (state_hash.rec_hash ~= nil) then
         state_hash.rec_hash.open_arr[1] = true;
         return;
     end
     zone_str = zone_str or GetZone();
-    if (zone_str == nil) then
-        Log('Cannot record a note right now.');
-        return;
+    if (zone_str == nil or zone_str ~= GetZone()) then
+        Log('Recording follows where you walk, so it starts in the zone you are in.');
+        zone_str = GetZone();
+        if (zone_str == nil) then return; end
     end
-    state_hash.rec_hash = {
-        zone_str    = zone_str,
-        name_arr    = { '' },
-        details_arr = { '' },
-        color_str   = 'red',
-        dots_arr    = { },          -- { mx, my, floor, color, label_arr }
-        click_bool  = false,        -- clicking the map drops a dot
-        open_arr    = { true },
-    };
-    Log('Recording a note for ' .. GetZoneName(zone_str) .. '. Drop dots, pick colors, name it, then Save (/mn rec save).');
+    state_hash.rec_hash = rec_cfg.NewRecording(zone_str);
+    Log('Recording your path in ' .. GetZoneName(zone_str) .. '. A dot drops every 2 seconds while you move. Mark NPCs or doors with Mark (/mn rec mark), then Save (/mn rec save).');
 end
 
 local function RecCancel()
     if (state_hash.rec_hash == nil) then return; end
     state_hash.rec_hash = nil;
-    Log('Note recording cancelled.');
+    Log('Recording cancelled.');
 end
 
--- Adds a dot. Before the first dot, the note follows the zone you drop it in.
-local function RecAddDot(zone_str, floor_int, mx_num, my_num, color_str)
-    local rec_hash = state_hash.rec_hash;
-    if (rec_hash == nil) then return false; end
-    if (zone_str ~= rec_hash.zone_str) then
-        if (#rec_hash.dots_arr > 0) then
-            Log('This note\'s dots are in ' .. GetZoneName(rec_hash.zone_str) .. '. Save or cancel it to record in another zone.');
-            return false;
-        end
-        rec_hash.zone_str = zone_str;
-    end
-    if (color_str ~= nil) then rec_hash.color_str = color_str; end
-    table.insert(rec_hash.dots_arr, {
-        mx = Clamp(mx_num, 0, 1), my = Clamp(my_num, 0, 1), floor = floor_int or 1,
-        color = rec_hash.color_str, label_arr = { '' },
-    });
-    return true;
+function rec_cfg.Round4(value_num)
+    return math.floor(value_num * 10000 + 0.5) / 10000;
 end
 
-local function RecDotHere(color_str)
-    local zone_str = GetZone();
-    if (zone_str == nil) then return; end
-    local pic_int, mx_num, my_num = GetMySpot(zone_str);
-    if (pic_int == nil) then
-        Log('Your spot on this zone\'s map is unknown, so no dot was dropped. Click the map instead.');
-        return;
-    end
-    if (RecAddDot(zone_str, pic_int, mx_num, my_num, color_str)) then
-        Log(('Dot %d (%s) dropped at %s.'):fmt(#state_hash.rec_hash.dots_arr, state_hash.rec_hash.color_str, GridName(mx_num, my_num)));
-    end
-end
-
-local function RecSave()
+-- Saves the recording as notes. keep_bool: keep recording afterwards (used when you change zones).
+local function RecSave(keep_bool)
     local rec_hash = state_hash.rec_hash;
     if (rec_hash == nil) then return; end
-    if (#rec_hash.dots_arr == 0) then
-        Log('Drop at least one dot before saving.');
+    if (#rec_hash.dots_arr == 0 and #rec_hash.marks_arr == 0) then
+        if (not keep_bool) then Log('Nothing recorded yet. Walk a bit or Mark something, then save.'); end
         return;
     end
     local zone_str    = rec_hash.zone_str;
     local name_str    = (rec_hash.name_arr[1]:gsub('^%s+', ''):gsub('%s+$', ''));
     local details_str = (rec_hash.details_arr[1]:gsub('^%s+', ''):gsub('%s+$', ''));
-    if (name_str == '') then name_str = 'Recorded note'; end
+    if (name_str == '') then name_str = 'Recorded path'; end
+    if (rec_hash.part_int > 1) then name_str = ('%s (part %d)'):fmt(name_str, rec_hash.part_int); end
     local group_str = 'r' .. tostring(config_hash.next_id);
     config_hash.zones[zone_str] = config_hash.zones[zone_str] or T{ };
-    local first_id_str = nil;
-    for i, dot in ipairs(rec_hash.dots_arr) do
-        local label_str = (dot.label_arr[1]:gsub('^%s+', ''):gsub('%s+$', ''));
-        local text_str  = name_str;
-        if (label_str ~= '') then
-            text_str = text_str .. ' - ' .. label_str;
-        elseif (#rec_hash.dots_arr > 1) then
-            text_str = ('%s (%d of %d)'):fmt(name_str, i, #rec_hash.dots_arr);
-        end
-        if (details_str ~= '') then text_str = text_str .. '\n' .. details_str; end
+
+    local function NewId()
         local id_str = tostring(config_hash.next_id);
         config_hash.next_id = config_hash.next_id + 1;
-        config_hash.zones[zone_str][id_str] = T{
-            text  = text_str:sub(1, max_text_int),
-            mx    = dot.mx,
-            my    = dot.my,
-            floor = dot.floor,
-            shown = false,      -- pins only; click one to read it
-            size  = 0,
-            color = dot.color,
-            group = group_str,  -- pins saved together from one recording
+        return id_str;
+    end
+
+    -- The note itself: its pin at the start of the path, the trail stored with it.
+    local start_hash = rec_hash.dots_arr[1] or rec_hash.marks_arr[1];
+    local path_arr = T{ };
+    for _, dot in ipairs(rec_hash.dots_arr) do
+        table.insert(path_arr, T{ rec_cfg.Round4(dot.mx), rec_cfg.Round4(dot.my), dot.floor });
+    end
+    local main_id_str = NewId();
+    local text_str = name_str .. (details_str ~= '' and ('\n' .. details_str) or '');
+    config_hash.zones[zone_str][main_id_str] = T{
+        text  = text_str:sub(1, max_text_int),
+        mx    = start_hash.mx, my = start_hash.my, floor = start_hash.floor,
+        shown = false, size = 0,
+        color = rec_hash.color_str,
+        group = group_str,
+        path  = (#path_arr > 1) and path_arr or nil,
+    };
+    -- One pin per mark: what to talk to or use.
+    for i, mark in ipairs(rec_hash.marks_arr) do
+        local label_str = (mark.label_arr[1]:gsub('^%s+', ''):gsub('%s+$', ''));
+        if (label_str == '') then label_str = 'Interact here'; end
+        config_hash.zones[zone_str][NewId()] = T{
+            text  = ('%d. %s\n(%s)'):fmt(i, label_str, name_str):sub(1, max_text_int),
+            mx    = mark.mx, my = mark.my, floor = mark.floor,
+            shown = true, size = 0,
+            color = rec_cfg.mark_color,
+            group = group_str,
+            mark  = true,
         };
-        first_id_str = first_id_str or id_str;
     end
     Save();
-    state_hash.rec_hash = nil;
-    Log(('Saved "%s" with %d pin%s in %s.'):fmt(name_str, #rec_hash.dots_arr, #rec_hash.dots_arr == 1 and '' or 's', GetZoneName(zone_str)));
-    ShowZoneMap(zone_str, first_id_str);
+    Log(('Saved "%s": %d path dots, %d mark%s in %s.'):fmt(name_str, #rec_hash.dots_arr, #rec_hash.marks_arr,
+        #rec_hash.marks_arr == 1 and '' or 's', GetZoneName(zone_str)));
+    if (keep_bool) then
+        state_hash.rec_hash = rec_cfg.NewRecording(GetZone() or zone_str, rec_hash);
+        state_hash.rec_hash.open_arr[1] = rec_hash.open_arr[1];
+    else
+        state_hash.rec_hash = nil;
+        -- Show it, without picking it (that would draw a line to it).
+        OpenViewer(zone_str, start_hash.floor);
+        state_hash.center_spot_hash = { zone_str = zone_str, pic = start_hash.floor, mx = start_hash.mx, my = start_hash.my };
+    end
 end
 
--- The dots recorded so far, drawn on a map (numbered, with a dashed look so they read as unsaved).
-local function DrawRecDots(zone_str, floor_int, files_int, origin_x, origin_y, side_num)
+-- Marks what you are targeting (an NPC, door, ???), or your own spot when nothing is targeted.
+local function RecMark(label_str)
     local rec_hash = state_hash.rec_hash;
-    if (rec_hash == nil or rec_hash.zone_str ~= zone_str) then return; end
-    local draw_list = imgui.GetWindowDrawList();
-    if (draw_list == nil) then return; end
-    local edge_int = ToColor({ 0, 0, 0, 1 });
-    local white_int = ToColor({ 1, 1, 1, 1 });
-    local pulse_num = 0.5 + 0.5 * math.sin(os.clock() * 5);
-    for i, dot in ipairs(rec_hash.dots_arr) do
-        if (files_int <= 1 or dot.floor == floor_int) then
-            local cx = origin_x + dot.mx * side_num;
-            local cy = origin_y + dot.my * side_num;
-            draw_list:AddCircleFilled({ cx, cy }, 7, ToColor(dot_color_hash[dot.color] or pin_color_arr), 16);
-            draw_list:AddCircle({ cx, cy }, 7, edge_int, 16, 2);
-            draw_list:AddCircle({ cx, cy }, 10 + pulse_num * 2, white_int, 16, 1.5);
-            local num_str = tostring(i);
-            draw_list:AddText({ cx + 11, cy - 7 }, edge_int, num_str);
-            draw_list:AddText({ cx + 10, cy - 8 }, white_int, num_str);
+    if (rec_hash == nil) then return; end
+    local zone_str = GetZone();
+    if (zone_str == nil or zone_str ~= rec_hash.zone_str) then return; end
+    local name_str, x_num, y_num, z_num = nil, nil, nil, nil;
+    pcall(function ()
+        local index_int = AshitaCore:GetMemoryManager():GetTarget():GetTargetIndex(0);
+        if (index_int ~= nil and index_int > 0) then
+            local entity = AshitaCore:GetMemoryManager():GetEntity();
+            local tx, ty = entity:GetLocalPositionX(index_int), entity:GetLocalPositionY(index_int);
+            if (tx ~= 0 or ty ~= 0) then
+                name_str = entity:GetName(index_int);
+                x_num, y_num, z_num = tx, ty, entity:GetLocalPositionZ(index_int);
+            end
+        end
+    end);
+    local pic_int, mx_num, my_num = nil, nil, nil;
+    if (x_num ~= nil) then pic_int, mx_num, my_num = GetSpotFor('rec_mark', zone_str, x_num, y_num, z_num); end
+    if (pic_int == nil) then
+        name_str = nil;
+        pic_int, mx_num, my_num = GetMySpot(zone_str);
+    end
+    if (pic_int == nil) then
+        Log('Your spot on this zone\'s map is unknown, so nothing was marked.');
+        return;
+    end
+    if (label_str == nil or label_str == '') then
+        label_str = (name_str ~= nil and name_str ~= '') and ('Talk to / use ' .. name_str) or '';
+    end
+    table.insert(rec_hash.marks_arr, { mx = mx_num, my = my_num, floor = pic_int, label_arr = { label_str } });
+    Log(('Mark %d: %s'):fmt(#rec_hash.marks_arr, label_str ~= '' and label_str or 'your spot (type what to do there in the Record window)'));
+end
+
+-- Every frame: drop a dot every 2 seconds if you moved. Changing zones saves this
+-- zone's part and keeps recording in the new zone.
+local function RecTick()
+    local rec_hash = state_hash.rec_hash;
+    if (rec_hash == nil or rec_hash.paused_bool) then return; end
+    local now_num = os.clock();
+    if (now_num - rec_hash.last_at < rec_cfg.every_secs) then return; end
+    rec_hash.last_at = now_num;
+    local zone_str = GetZone();
+    if (zone_str == nil) then return; end      -- zoning
+    if (zone_str ~= rec_hash.zone_str) then
+        if (#rec_hash.dots_arr > 0 or #rec_hash.marks_arr > 0) then
+            RecSave(true);
+        else
+            rec_hash.zone_str = zone_str;
+        end
+        rec_hash = state_hash.rec_hash;
+        if (rec_hash == nil) then return; end
+        rec_hash.zone_str = zone_str;
+    end
+    if (#rec_hash.dots_arr >= rec_cfg.max_dots_int) then return; end
+    local me_hash = GetPeople(zone_str, true)[1];
+    if (me_hash == nil or me_hash.kind ~= 'me') then return; end
+    local last_hash = rec_hash.dots_arr[#rec_hash.dots_arr];
+    if (last_hash ~= nil) then
+        local dx, dy = me_hash.x - last_hash.x, me_hash.y - last_hash.y;
+        if (dx * dx + dy * dy < rec_cfg.min_move_num * rec_cfg.min_move_num) then return; end   -- standing still
+    end
+    local pic_int, mx_num, my_num = GetMySpot(zone_str);
+    if (pic_int == nil) then return; end
+    table.insert(rec_hash.dots_arr, { mx = mx_num, my = my_num, floor = pic_int, x = me_hash.x, y = me_hash.y });
+end
+
+-- A trail of dots joined by thin lines; pieces on another floor are left out.
+function rec_cfg.DrawTrail(draw_list, pts_arr, floor_int, files_int, origin_x, origin_y, side_num, color_arr)
+    local color_int = ToColor(color_arr);
+    local edge_int  = ToColor({ 0, 0, 0, 0.8 });
+    local prev_x, prev_y = nil, nil;
+    for _, pt in ipairs(pts_arr) do
+        local mx_num, my_num, pic_int = pt.mx or pt[1], pt.my or pt[2], pt.floor or pt[3] or 1;
+        if (files_int <= 1 or pic_int == floor_int) then
+            local cx, cy = origin_x + mx_num * side_num, origin_y + my_num * side_num;
+            if (prev_x ~= nil) then draw_list:AddLine({ prev_x, prev_y }, { cx, cy }, color_int, 1.5); end
+            draw_list:AddCircleFilled({ cx, cy }, 3, edge_int, 8);
+            draw_list:AddCircleFilled({ cx, cy }, 2, color_int, 8);
+            prev_x, prev_y = cx, cy;
+        else
+            prev_x, prev_y = nil, nil;
         end
     end
+end
+
+-- Saved paths, and the recording in progress (its marks numbered, with a pulsing ring).
+local function DrawPaths(zone_str, floor_int, files_int, origin_x, origin_y, side_num)
+    local draw_list = imgui.GetWindowDrawList();
+    if (draw_list == nil) then return; end
+    for _, note_hash in pairs(GetNotes(zone_str)) do
+        if (type(note_hash.path) == 'table') then
+            rec_cfg.DrawTrail(draw_list, note_hash.path, floor_int, files_int, origin_x, origin_y, side_num, dot_color_hash[note_hash.color or ''] or pin_color_arr);
+        end
+    end
+    local rec_hash = state_hash.rec_hash;
+    if (rec_hash == nil or rec_hash.zone_str ~= zone_str) then return; end
+    rec_cfg.DrawTrail(draw_list, rec_hash.dots_arr, floor_int, files_int, origin_x, origin_y, side_num, dot_color_hash[rec_hash.color_str] or pin_color_arr);
+    local edge_int  = ToColor({ 0, 0, 0, 1 });
+    local white_int = ToColor({ 1, 1, 1, 1 });
+    local mark_int  = ToColor(dot_color_hash[rec_cfg.mark_color]);
+    local pulse_num = 0.5 + 0.5 * math.sin(os.clock() * 5);
+    for i, mark in ipairs(rec_hash.marks_arr) do
+        if (files_int <= 1 or mark.floor == floor_int) then
+            local cx, cy = origin_x + mark.mx * side_num, origin_y + mark.my * side_num;
+            draw_list:AddCircleFilled({ cx, cy }, 6, mark_int, 16);
+            draw_list:AddCircle({ cx, cy }, 6, edge_int, 16, 2);
+            draw_list:AddCircle({ cx, cy }, 9 + pulse_num * 2, white_int, 16, 1.5);
+            draw_list:AddText({ cx + 11, cy - 7 }, edge_int, tostring(i));
+            draw_list:AddText({ cx + 10, cy - 8 }, white_int, tostring(i));
+        end
+    end
+end
+
+function rec_cfg.DrawRecorderBody(rec_hash, actions_hash)
+    if (rec_hash.paused_bool) then
+        imgui.TextColored({ 0.9, 0.8, 0.3, 1.0 }, 'PAUSED');
+    else
+        imgui.TextColored({ 1.0, 0.35, 0.35, 1.0 }, 'REC');
+    end
+    imgui.SameLine();
+    imgui.TextUnformatted(('%s   %d dots, %d marks%s'):fmt(GetZoneName(rec_hash.zone_str), #rec_hash.dots_arr, #rec_hash.marks_arr,
+        rec_hash.part_int > 1 and ('   (part ' .. rec_hash.part_int .. ')') or ''));
+    imgui.TextDisabled('A dot drops every 2 seconds while you walk; none while you stand still.');
+
+    if (imgui.Button(rec_hash.paused_bool and 'Resume##mapnotes_rec_pause' or 'Pause##mapnotes_rec_pause')) then
+        rec_hash.paused_bool = not rec_hash.paused_bool;
+    end
+    imgui.SameLine();
+    if (imgui.Button('Mark target##mapnotes_rec_mark')) then actions_hash.mark = true; end
+    if (imgui.IsItemHovered()) then
+        imgui.SetTooltip('Target the NPC, door or ??? to interact with, then press this.\nIt drops a yellow numbered pin on it. With nothing targeted it marks your spot.\n(/mn rec mark [what to do])');
+    end
+    imgui.SameLine();
+    if (imgui.Button('Show map##mapnotes_rec_map')) then OpenViewer(rec_hash.zone_str); end
+
+    imgui.TextUnformatted('Path color:');
+    imgui.SameLine();
+    if (DrawColorPicker('mapnotes_rec_color', rec_hash.color_str, false)) then
+        rec_hash.color_str = state_hash.picked_color_str or rec_hash.color_str;
+    end
+    imgui.TextUnformatted('Name:');
+    imgui.SameLine();
+    imgui.PushItemWidth(300);
+    imgui.InputText('##mapnotes_rec_name', rec_hash.name_arr, 128);
+    imgui.PopItemWidth();
+    imgui.TextUnformatted('Details:');
+    imgui.InputTextMultiline('##mapnotes_rec_details', rec_hash.details_arr, max_text_int, { 380, 60 });
+
+    imgui.Separator();
+    if (#rec_hash.marks_arr == 0) then
+        imgui.TextDisabled('No marks yet. Target an NPC or door and press Mark target.');
+    else
+        imgui.TextUnformatted('Marks (edit what to do at each):');
+        for i, mark in ipairs(rec_hash.marks_arr) do
+            local id_str = 'mapnotes_rec_mark' .. i;
+            imgui.TextColored(dot_color_hash[rec_cfg.mark_color], ('%d.'):fmt(i));
+            imgui.SameLine();
+            imgui.PushItemWidth(260);
+            imgui.InputText('##' .. id_str .. '_label', mark.label_arr, 96);
+            imgui.PopItemWidth();
+            imgui.SameLine();
+            if (imgui.SmallButton('Remove##' .. id_str)) then actions_hash.remove_mark = i; end
+        end
+    end
+
+    imgui.Separator();
+    if (imgui.Button('Save note##mapnotes_rec_save')) then actions_hash.save = true; end
+    if (imgui.IsItemHovered()) then imgui.SetTooltip('Done: saves the path and marks as a note on the map\nand stops recording (/mn rec save).'); end
+    imgui.SameLine();
+    if (imgui.Button('Undo last mark##mapnotes_rec_undo')) then actions_hash.remove_mark = #rec_hash.marks_arr; end
+    imgui.SameLine();
+    if (imgui.Button('Cancel##mapnotes_rec_cancel')) then actions_hash.cancel = true; end
+    if (imgui.IsItemHovered()) then imgui.SetTooltip('Stop recording and throw it away.'); end
 end
 
 local function DrawRecorder()
     local rec_hash = state_hash.rec_hash;
     if (rec_hash == nil or not rec_hash.open_arr[1]) then return; end
-    local save_bool, cancel_bool, here_bool = false, false, false;
-    local remove_int = nil;
+    local actions_hash = { };
 
     KeepOnTop();
     BeforeWindow('rec');
-    if (imgui.Begin('Record Note##mapnotes_rec', rec_hash.open_arr, panel_flags_int)) then
+    if (imgui.Begin('Record Path##mapnotes_rec', rec_hash.open_arr, panel_flags_int)) then
         KeepOnScreen('rec');
-        imgui.TextColored({ 1.0, 0.35, 0.35, 1.0 }, 'REC');
-        imgui.SameLine();
-        imgui.TextUnformatted(GetZoneName(rec_hash.zone_str));
-
-        imgui.TextUnformatted('Dot color:');
-        imgui.SameLine();
-        if (DrawColorPicker('mapnotes_rec_color', rec_hash.color_str, false)) then
-            rec_hash.color_str = state_hash.picked_color_str or rec_hash.color_str;
+        -- An error here must not skip imgui.End(), which would take the game down.
+        local ok_bool, err_str = pcall(rec_cfg.DrawRecorderBody, rec_hash, actions_hash);
+        if (not ok_bool and not state_hash.rec_err_bool) then
+            state_hash.rec_err_bool = true;
+            Log('Record window error: ' .. tostring(err_str));
         end
-
-        imgui.TextUnformatted('Drop a dot:');
-        imgui.SameLine();
-        here_bool = imgui.Button('At my spot##mapnotes_rec_here');
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('Drops a dot where you are standing (/mn rec dot [color]).'); end
-        imgui.SameLine();
-        local click_arr = { rec_hash.click_bool };
-        if (imgui.Checkbox('Click the map to drop dots##mapnotes_rec_click', click_arr)) then
-            rec_hash.click_bool = click_arr[1];
-            if (rec_hash.click_bool) then ShowZoneMap(rec_hash.zone_str); end
-        end
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('While on, each click on an empty spot of the map window drops a dot there.'); end
-
-        imgui.TextUnformatted('Name:');
-        imgui.SameLine();
-        imgui.PushItemWidth(300);
-        imgui.InputText('##mapnotes_rec_name', rec_hash.name_arr, 128);
-        imgui.PopItemWidth();
-        imgui.TextUnformatted('Details:');
-        imgui.InputTextMultiline('##mapnotes_rec_details', rec_hash.details_arr, max_text_int, { 380, 70 });
-
-        imgui.Separator();
-        if (#rec_hash.dots_arr == 0) then
-            imgui.TextDisabled('No dots yet.');
-        else
-            imgui.TextUnformatted(('Dots (%d). A label is optional; it is added after the name.'):fmt(#rec_hash.dots_arr));
-            local files_int = #FindMapFiles(rec_hash.zone_str);
-            for i, dot in ipairs(rec_hash.dots_arr) do
-                local id_str = 'mapnotes_rec_dot' .. i;
-                imgui.TextColored(dot_color_hash[dot.color] or pin_color_arr, ('#%d'):fmt(i));
-                imgui.SameLine();
-                imgui.TextDisabled(GridName(dot.mx, dot.my) .. (files_int > 1 and (' map ' .. dot.floor) or ''));
-                imgui.SameLine();
-                imgui.PushItemWidth(140);
-                imgui.InputText('##' .. id_str .. '_label', dot.label_arr, 64);
-                imgui.PopItemWidth();
-                imgui.SameLine();
-                if (imgui.SmallButton('Color##' .. id_str)) then dot.color = rec_hash.color_str; end
-                if (imgui.IsItemHovered()) then imgui.SetTooltip('Give this dot the color picked above.'); end
-                imgui.SameLine();
-                if (imgui.SmallButton('Remove##' .. id_str)) then remove_int = i; end
-            end
-        end
-
-        imgui.Separator();
-        save_bool = imgui.Button('Save note##mapnotes_rec_save');
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('Done: saves the name, details and dots as pins on the map\nand closes this window (/mn rec save).'); end
-        imgui.SameLine();
-        if (imgui.Button('Show map##mapnotes_rec_map')) then ShowZoneMap(rec_hash.zone_str); end
-        imgui.SameLine();
-        cancel_bool = imgui.Button('Cancel##mapnotes_rec_cancel');
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('Throw this recording away.'); end
     end
     imgui.End();
 
     if (not rec_hash.open_arr[1]) then
-        Log('Still recording. /mn rec opens it again, /mn rec save saves, /mn rec cancel drops it.');
-        rec_hash.click_bool = false;
+        Log('Still recording. /mn rec opens the window again, /mn rec save saves, /mn rec cancel stops.');
     end
-    if (remove_int ~= nil) then table.remove(rec_hash.dots_arr, remove_int); end
-    if (here_bool) then RecDotHere(); end
-    if (save_bool) then RecSave(); elseif (cancel_bool) then RecCancel(); end
+    if (actions_hash.remove_mark ~= nil and actions_hash.remove_mark > 0) then table.remove(rec_hash.marks_arr, actions_hash.remove_mark); end
+    if (actions_hash.mark) then RecMark(); end
+    if (actions_hash.save) then RecSave(); elseif (actions_hash.cancel) then RecCancel(); end
 end
 
 local function DrawEditor()
@@ -2927,8 +3034,8 @@ local function DrawViewer()
 
         if (imgui.Button('Add note')) then AddNote(nil, zone_str, floor_int); end
         imgui.SameLine();
-        if (imgui.Button(state_hash.rec_hash ~= nil and 'Recording...##mapnotes_rec_btn' or 'Record note##mapnotes_rec_btn')) then RecStart(zone_str); end
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('Build a note step by step: drop colored dots, name it, add details, save (/mn rec).'); end
+        if (imgui.Button(state_hash.rec_hash ~= nil and 'Recording...##mapnotes_rec_btn' or 'Record path##mapnotes_rec_btn')) then RecStart(zone_str); end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Record where you walk (a dot every 2 seconds) and mark NPCs or doors to use, then save it as a note (/mn rec).'); end
         imgui.SameLine();
         if (imgui.Button('Search##mapnotes_viewer_search')) then state_hash.search_open_bool[1] = not state_hash.search_open_bool[1]; end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Find notes, EXP camps or coffer spots by type and text.'); end
@@ -2937,13 +3044,14 @@ local function DrawViewer()
         imgui.SameLine();
         if (imgui.Button('Hide all notes')) then SetZoneShown(zone_str, false); end
 
-        -- Recording a note: say what a click does here.
+        -- Recording a path: a reminder with quick buttons.
         local rec_hash = state_hash.rec_hash;
-        local rec_click_bool = rec_hash ~= nil and rec_hash.click_bool and (rec_hash.zone_str == zone_str or #rec_hash.dots_arr == 0);
-        if (rec_click_bool) then
-            imgui.TextColored({ 1.0, 0.35, 0.35, 1.0 }, ('REC: click the map to drop a %s dot (%d so far).'):fmt(rec_hash.color_str, #rec_hash.dots_arr));
+        if (rec_hash ~= nil) then
+            imgui.TextColored({ 1.0, 0.35, 0.35, 1.0 }, ('%s: %d dots, %d marks'):fmt(rec_hash.paused_bool and 'PAUSED' or 'REC', #rec_hash.dots_arr, #rec_hash.marks_arr));
             imgui.SameLine();
-            if (imgui.SmallButton('Stop clicking##mapnotes_rec_stop')) then rec_hash.click_bool = false; end
+            if (imgui.SmallButton('Mark target##mapnotes_vrec_mark')) then RecMark(); end
+            imgui.SameLine();
+            if (imgui.SmallButton('Save##mapnotes_vrec_save')) then RecSave(); end
         end
 
         -- Zones with several maps (floors) get arrows to flip between them.
@@ -3208,20 +3316,12 @@ local function DrawViewer()
                 Log('Could not draw player markers: ' .. tostring(err_str));
             end
 
-            -- Dots of the note being recorded.
-            pcall(DrawRecDots, zone_str, floor_int, #files_arr, origin_x, origin_y, side_num);
+            -- Recorded paths, and the one being recorded.
+            pcall(DrawPaths, zone_str, floor_int, #files_arr, origin_x, origin_y, side_num);
 
-            -- Double-click empty map to drop a new note there (while recording, one click drops a dot).
+            -- Double-click empty map to drop a new note there.
             local any_hovered_bool = imgui.IsAnyItemHovered ~= nil and imgui.IsAnyItemHovered() or false;
-            if (rec_click_bool and tex_hash ~= nil) then
-                if (imgui.IsWindowHovered() and not any_hovered_bool and imgui.IsMouseClicked(0)) then
-                    local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
-                    local mx_num, my_num = (mouse_x - origin_x) / side_num, (mouse_y - origin_y) / side_num;
-                    if (mx_num >= 0 and mx_num <= 1 and my_num >= 0 and my_num <= 1) then
-                        RecAddDot(zone_str, floor_int, mx_num, my_num);
-                    end
-                end
-            elseif (imgui.IsWindowHovered() and not any_hovered_bool and imgui.IsMouseDoubleClicked(0)) then
+            if (imgui.IsWindowHovered() and not any_hovered_bool and imgui.IsMouseDoubleClicked(0)) then
                 local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
                 add_hash = {
                     mx = Clamp((mouse_x - origin_x) / side_num, 0, 1),
@@ -3366,7 +3466,7 @@ local function DrawMinimap()
                 end
 
                 pcall(DrawTargetLine, zone_str, floor_int, origin_x, origin_y, side_num);
-                pcall(DrawRecDots, zone_str, floor_int, #files_arr, origin_x, origin_y, side_num);
+                pcall(DrawPaths, zone_str, floor_int, #files_arr, origin_x, origin_y, side_num);
                 pcall(DrawPeople, zone_str, floor_int, origin_x, origin_y, side_num);
 
                 -- Double-click the map: full map.
@@ -3633,8 +3733,8 @@ local function DrawManager()
         KeepOnScreen('manager');
         if (imgui.Button('Add note')) then AddNote(); end
         imgui.SameLine();
-        if (imgui.Button('Record note##mapnotes_mgr_rec')) then RecStart(); end
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('Build a note step by step: drop colored dots, name it, add details, save (/mn rec).'); end
+        if (imgui.Button('Record path##mapnotes_mgr_rec')) then RecStart(); end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Record where you walk (a dot every 2 seconds) and mark NPCs or doors to use, then save it as a note (/mn rec).'); end
         imgui.SameLine();
         if (imgui.Button('Open map')) then ShowZoneMap(GetZone()); end
         imgui.SameLine();
@@ -3764,11 +3864,9 @@ local function ShowHelp()
     Log('/mn map            - open or close the map for this zone (the game\'s /map does too)');
     Log('/mn mini           - turn the minimap on or off (it stays open; Full / Mini switch between them)');
     Log('/mn add [text]     - add a note in this zone');
-    Log('/mn rec            - record a note with pins (also the Record note button):');
-    Log('   /mn rec dot [color]   - drop a dot where you stand (red blue green yellow orange purple pink cyan white black)');
-    Log('   /mn rec color <color> - color for the next dots     /mn rec click - toggle click-the-map-to-drop');
-    Log('   /mn rec name <text>   - name of the note             /mn rec details <text> - its details');
-    Log('   /mn rec undo          - remove the last dot          /mn rec save | cancel');
+    Log('/mn rec            - record your path as a note (also the Record path button); a dot every 2 s while you move');
+    Log('   /mn rec mark [what to do] - mark your target (NPC, door, ???) or your spot   /mn rec undo - remove the last mark');
+    Log('   /mn rec name <text> | details <text> | color <color> | pause | save | cancel');
     Log('/mn show|hide      - show or hide every note in this zone');
     Log('/mn size <8-48>    - set the note text size');
     Log('/mn autoopen       - toggle using this map instead of the game map');
@@ -3858,23 +3956,19 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         if (state_hash.rec_hash == nil) then RecStart(); end
         local rec_hash = state_hash.rec_hash;
         if (rec_hash == nil) then return; end
-        if (sub_str == 'dot' or sub_str == 'here') then
-            if (args_arr[4] ~= nil and color_str == nil) then
-                Log('Unknown color "' .. args_arr[4] .. '". Colors: red blue green yellow orange purple pink cyan white black.');
-                return;
-            end
-            RecDotHere(color_str);
+        if (sub_str == 'mark' or sub_str == 'npc' or sub_str == 'door') then
+            RecMark(rest_str);
+        elseif (sub_str == 'pause' or sub_str == 'resume') then
+            rec_hash.paused_bool = (sub_str == 'pause') and true or not rec_hash.paused_bool;
+            if (sub_str == 'resume') then rec_hash.paused_bool = false; end
+            Log('Recording ' .. (rec_hash.paused_bool and 'paused' or 'resumed'));
         elseif (sub_str == 'color' or sub_str == 'colour') then
             if (color_str == nil) then
                 Log('Colors: red blue green yellow orange purple pink cyan white black.');
             else
                 rec_hash.color_str = color_str;
-                Log('Next dots: ' .. color_str);
+                Log('Path color: ' .. color_str);
             end
-        elseif (sub_str == 'click') then
-            rec_hash.click_bool = not rec_hash.click_bool;
-            if (rec_hash.click_bool) then ShowZoneMap(rec_hash.zone_str); end
-            Log('Click the map to drop dots: ' .. (rec_hash.click_bool and 'on' or 'off'));
         elseif (sub_str == 'name' or sub_str == 'title') then
             rec_hash.name_arr[1] = rest_str;
             Log('Note name: ' .. rest_str);
@@ -3882,9 +3976,9 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
             rec_hash.details_arr[1] = rest_str;
             Log('Note details: ' .. rest_str);
         elseif (sub_str == 'undo') then
-            if (#rec_hash.dots_arr > 0) then
-                table.remove(rec_hash.dots_arr);
-                Log(('Removed the last dot (%d left).'):fmt(#rec_hash.dots_arr));
+            if (#rec_hash.marks_arr > 0) then
+                table.remove(rec_hash.marks_arr);
+                Log(('Removed the last mark (%d left).'):fmt(#rec_hash.marks_arr));
             end
         elseif (sub_str == 'save' or sub_str == 'done') then
             RecSave();
@@ -4048,6 +4142,7 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     RequestFarSpots();
     NmScan();
     NmTick();
+    pcall(RecTick);
     if (not typing_bool) then
         DrawViewer();
         DrawMinimap();
