@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.34';
+addon.version   = '2.35';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -114,6 +114,12 @@ local default_settings_hash = T{
     minimap_h   = 250,
     minimap_x   = nil,
     minimap_y   = nil,
+    show_mobs   = true,     -- red dots for enemies near you (on both maps)
+    show_npcs   = true,     -- purple dots for NPCs near you
+    show_pcs    = true,     -- white dots for other players near you
+    show_paths  = true,     -- recorded paths (their trail and pins) on the maps
+    grid_on_me  = true,     -- your grid square (like J-6) shown above your marker
+    pad_map     = true,     -- an Xbox controller moves, zooms and flips the full map while it's open
 };
 
 local config_hash = settings.load(default_settings_hash);
@@ -892,13 +898,322 @@ local function GetMySpot(zone_str)
     if (pic_int == nil) then return nil; end
     local mx_num, my_num = WorldToMap(GetCalibration(zone_str).pics[pic_int], me_hash.x, me_hash.y);
     if (mx_num == nil) then return nil; end
-    return pic_int, mx_num, my_num;
+    return pic_int, pos_hash.SmoothMe(zone_str, pic_int, mx_num, my_num);
 end
 
 local function ToColor(color_arr)
     if (imgui.GetColorU32 ~= nil) then return imgui.GetColorU32(color_arr); end
     local r, g, b, a = math.floor(color_arr[1] * 255), math.floor(color_arr[2] * 255), math.floor(color_arr[3] * 255), math.floor(color_arr[4] * 255);
     return bit.bor(bit.lshift(a, 24), bit.lshift(b, 16), bit.lshift(g, 8), r);
+end
+
+---------------------------------------------------------------------------
+-- Dots for what's around you (enemies, NPCs, other players), your marker, and
+-- the switches that show or hide each kind of dot. Kept in pos_hash because the
+-- file is at Lua's limit of 200 top-level locals.
+---------------------------------------------------------------------------
+pos_hash.ent_colors = {
+    mob = { 0.95, 0.20, 0.20, 1.0 },    -- enemies: red
+    npc = { 0.78, 0.55, 1.00, 1.0 },    -- NPCs: light purple
+    pc  = { 1.00, 1.00, 1.00, 1.0 },    -- other players: white
+};
+pos_hash.ent_list    = { };     -- { idx, kind, name } of everything loaded near you
+pos_hash.ent_scan_at = 0;
+pos_hash.ent_pic     = { };     -- ent_pic[index] = { zone, at, pic } which floor an entity is on
+pos_hash.in_mog_bool = false;   -- you're inside a Mog House (from the zone-in packet)
+
+-- Who is loaded near you. The list is refreshed 4 times a second; spots are read
+-- fresh every frame when drawing so the dots move smoothly.
+function pos_hash.ScanEntities(zone_str)
+    local now_num = os.clock();
+    if (pos_hash.ent_zone == zone_str and now_num - pos_hash.ent_scan_at < 0.25) then return pos_hash.ent_list; end
+    pos_hash.ent_scan_at, pos_hash.ent_zone = now_num, zone_str;
+    local list_arr = { };
+    if (config_hash.show_mobs or config_hash.show_npcs or config_hash.show_pcs) then
+        pcall(function ()
+            local party  = AshitaCore:GetMemoryManager():GetParty();
+            local entity = AshitaCore:GetMemoryManager():GetEntity();
+            -- You, your party and alliance have their own markers.
+            local skip_hash = { };
+            for i = 0, 17 do
+                if (party:GetMemberIsActive(i) == 1) then
+                    local idx = party:GetMemberTargetIndex(i);
+                    if (idx ~= nil and idx > 0) then skip_hash[idx] = true; end
+                end
+            end
+            for idx = 1, 0x8FF do
+                local render_int = (not skip_hash[idx]) and (entity:GetRenderFlags0(idx) or 0) or 0;
+                -- 0x200: loaded and drawn; 0x4000: hidden.
+                if (bit.band(render_int, 0x200) ~= 0 and bit.band(render_int, 0x4000) == 0) then
+                    local flags_int = entity:GetSpawnFlags(idx) or 0;
+                    local kind_str;
+                    if (bit.band(flags_int, 0x10) ~= 0) then kind_str = 'mob';
+                    elseif (bit.band(flags_int, 0x01) ~= 0 or (idx >= 0x400 and idx < 0x700)) then kind_str = 'pc';
+                    else kind_str = 'npc'; end
+                    local want_bool = (kind_str == 'mob' and config_hash.show_mobs) or (kind_str == 'npc' and config_hash.show_npcs)
+                                   or (kind_str == 'pc' and config_hash.show_pcs);
+                    local name_str = want_bool and entity:GetName(idx) or nil;
+                    -- Names starting with _ are doors and other unnamed objects; the game's map leaves those out too.
+                    if (name_str ~= nil and name_str ~= '' and name_str:sub(1, 1) ~= '_') then
+                        local status_int = entity:GetStatus(idx) or 0;
+                        local dead_bool = kind_str == 'mob' and ((entity:GetHPPercent(idx) or 0) == 0 or status_int == 2 or status_int == 3);
+                        if (not dead_bool) then table.insert(list_arr, { idx = idx, kind = kind_str, name = name_str }); end
+                    end
+                end
+            end
+        end);
+    end
+    pos_hash.ent_list = list_arr;
+    return list_arr;
+end
+
+-- Draws the dots; returns the name under the mouse, if any.
+function pos_hash.DrawEntities(draw_list, zone_str, floor_int, origin_x, origin_y, side_num, mouse_x, mouse_y)
+    local list_arr = pos_hash.ScanEntities(zone_str);
+    if (#list_arr == 0) then return nil; end
+    local calib_hash = GetCalibration(zone_str);
+    local edges_arr = calib_hash.pics[floor_int];
+    if (edges_arr == nil) then return nil; end
+    local multi_bool = #FindMapFiles(zone_str) > 1;
+    local entity = AshitaCore:GetMemoryManager():GetEntity();
+    local edge_int = ToColor(outline_color_arr);
+    local color_hash = { };
+    for key_str, color_arr in pairs(pos_hash.ent_colors) do color_hash[key_str] = ToColor(color_arr); end
+    local now_num, tip_str = os.clock(), nil;
+    for _, ent in ipairs(list_arr) do
+        local x_num, y_num = entity:GetLocalPositionX(ent.idx), entity:GetLocalPositionY(ent.idx);
+        if (x_num ~= nil and (x_num ~= 0 or y_num ~= 0)) then
+            local on_bool = true;
+            if (multi_bool) then
+                -- Which floor: asked once a second per entity (staggered so it's spread out).
+                local memo = pos_hash.ent_pic[ent.idx];
+                if (memo == nil or memo.zone ~= zone_str or now_num - memo.at > 1) then
+                    local game_floor = GetGameFloor(x_num, y_num, entity:GetLocalPositionZ(ent.idx));
+                    memo = { zone = zone_str, at = now_num + (ent.idx % 8) * 0.05, pic = game_floor and calib_hash.floor_pic[game_floor] or nil };
+                    pos_hash.ent_pic[ent.idx] = memo;
+                end
+                on_bool = (memo.pic == floor_int);
+            end
+            local mx_num, my_num = nil, nil;
+            if (on_bool) then mx_num, my_num = WorldToMap(edges_arr, x_num, y_num); end
+            if (mx_num ~= nil and mx_num >= -0.02 and mx_num <= 1.02 and my_num >= -0.02 and my_num <= 1.02) then
+                local cx, cy = origin_x + mx_num * side_num, origin_y + my_num * side_num;
+                local r_num = ent.kind == 'mob' and 3.5 or 3;
+                draw_list:AddCircleFilled({ cx, cy }, r_num + 1.3, edge_int, 10);
+                draw_list:AddCircleFilled({ cx, cy }, r_num, color_hash[ent.kind], 10);
+                if (mouse_x ~= nil and math.abs(mouse_x - cx) <= 5 and math.abs(mouse_y - cy) <= 5) then tip_str = ent.name; end
+            end
+        end
+    end
+    return tip_str;
+end
+
+-- Your spot glides instead of jumping, so following you looks smooth. Big jumps
+-- (another floor, a warp) snap straight there.
+function pos_hash.SmoothMe(zone_str, pic_int, mx_num, my_num)
+    local s = pos_hash.me_smooth;
+    local now_num = os.clock();
+    if (s == nil or s.zone ~= zone_str or s.pic ~= pic_int or now_num - s.at > 0.5
+        or math.abs(s.mx - mx_num) + math.abs(s.my - my_num) > 0.03) then
+        pos_hash.me_smooth = { zone = zone_str, pic = pic_int, mx = mx_num, my = my_num, at = now_num };
+        return mx_num, my_num;
+    end
+    local dt_num = now_num - s.at;
+    if (dt_num > 0) then
+        local a_num = 1 - math.exp(-dt_num * 14);
+        s.mx = s.mx + (mx_num - s.mx) * a_num;
+        s.my = s.my + (my_num - s.my) * a_num;
+        s.at = now_num;
+    end
+    return s.mx, s.my;
+end
+
+-- Text with a dark outline so it reads on the parchment.
+function pos_hash.OutlinedText(draw_list, x, y, text_str, color_int)
+    local edge_int = ToColor({ 0, 0, 0, 0.95 });
+    for _, off in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 }, { 1, 1 } }) do
+        draw_list:AddText({ x + off[1], y + off[2] }, edge_int, text_str);
+    end
+    draw_list:AddText({ x, y }, color_int, text_str);
+end
+
+-- Your marker: a glow, a cone showing where you face, a big arrow and (if on) your grid square above it.
+function pos_hash.DrawMe(draw_list, cx, cy, yaw_num, mx_num, my_num)
+    local dx, dy = math.cos(yaw_num or 0), math.sin(yaw_num or 0);
+    local px, py = -dy, dx;
+    draw_list:AddCircleFilled({ cx, cy }, 16, ToColor({ 1.0, 0.85, 0.10, 0.22 }), 24);
+    draw_list:AddTriangleFilled({ cx, cy }, { cx + dx * 46 + px * 20, cy + dy * 46 + py * 20 },
+        { cx + dx * 46 - px * 20, cy + dy * 46 - py * 20 }, ToColor({ 1.0, 0.90, 0.30, 0.28 }));
+    local tip   = { cx + dx * 15, cy + dy * 15 };
+    local left  = { cx - dx * 9 + px * 10, cy - dy * 9 + py * 10 };
+    local notch = { cx - dx * 4, cy - dy * 4 };
+    local rgt   = { cx - dx * 9 - px * 10, cy - dy * 9 - py * 10 };
+    local pts_arr = { tip, left, notch, rgt, tip };
+    local black_int, white_int = ToColor({ 0, 0, 0, 0.95 }), ToColor({ 1, 1, 1, 1 });
+    for i = 1, 4 do draw_list:AddLine(pts_arr[i], pts_arr[i + 1], black_int, 5); end
+    draw_list:AddTriangleFilled(tip, left, notch, ToColor(me_color_arr));
+    draw_list:AddTriangleFilled(tip, notch, rgt, ToColor(me_color_arr));
+    for i = 1, 4 do draw_list:AddLine(pts_arr[i], pts_arr[i + 1], white_int, 1.5); end
+    if (config_hash.grid_on_me and mx_num ~= nil) then
+        local text_str = GridName(mx_num, my_num);
+        local w_num = GetPair(imgui.CalcTextSize(text_str));
+        pos_hash.OutlinedText(draw_list, cx - (w_num or 20) / 2, cy - 36, text_str, ToColor(me_color_arr));
+    end
+end
+
+-- Pins left off the map: waiting for their floor, a wiki set you hid, or recorded paths you hid.
+function pos_hash.NoteHidden(note_hash)
+    if (note_hash.pending and not note_hash.guess) then return true; end
+    if (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide]) then return true; end
+    if (not config_hash.show_paths and type(note_hash.group) == 'string' and note_hash.group:sub(1, 1) == 'r') then return true; end
+    return false;
+end
+
+-- Every kind of dot or pin with its color and a checkbox to show or hide it.
+-- flow_bool: put them side by side, wrapping when the line is full (the map's legend);
+-- otherwise one per line (the minimap's menu).
+function pos_hash.DrawDotToggles(id_str, flow_bool)
+    local items_arr = { };
+    local function Add(label_str, color_arr, get_func, set_func, tip_str)
+        table.insert(items_arr, { label = label_str, color = color_arr, get = get_func, set = set_func, tip = tip_str });
+    end
+    local function Flag(key_str) return function () return config_hash[key_str] == true; end, function (v) config_hash[key_str] = v; end; end
+    for _, key_str in ipairs(guide_order_arr) do
+        Add(guide_label_hash[key_str], guide_color_hash[key_str],
+            function () return not config_hash.guides_hidden[key_str]; end,
+            function (v) config_hash.guides_hidden[key_str] = not v; end);
+    end
+    local g, s = Flag('show_paths');  Add('Recorded paths', dot_color_hash.red, g, s, 'Trails and pins you saved with Record path.');
+    g, s = Flag('show_mobs');         Add('Enemies', pos_hash.ent_colors.mob, g, s);
+    g, s = Flag('show_npcs');         Add('NPCs', pos_hash.ent_colors.npc, g, s);
+    g, s = Flag('show_pcs');          Add('Players', pos_hash.ent_colors.pc, g, s, 'Other players near you (not in your party).');
+    g, s = Flag('show_party');        Add('Party', party_color_arr, g, s);
+    g, s = Flag('show_alliance');     Add('Alliance', alliance_color_arr, g, s);
+    g, s = Flag('grid_on_me');        Add('Grid above me', me_color_arr, g, s, 'Show your grid square (like J-6) above your arrow.');
+
+    for i, item in ipairs(items_arr) do
+        if (flow_bool and i > 1) then
+            imgui.SameLine();
+            local avail_w = GetPair(imgui.GetContentRegionAvail());
+            local text_w  = GetPair(imgui.CalcTextSize(item.label));
+            if (avail_w ~= nil and text_w ~= nil and avail_w < text_w + 48) then imgui.NewLine(); end
+        end
+        imgui.TextColored(item.color, 'o');
+        imgui.SameLine(0, 2);
+        local value_arr = { item.get() };
+        if (imgui.Checkbox(('%s##mapnotes_dot_%s_%d'):fmt(item.label, id_str, i), value_arr)) then
+            item.set(value_arr[1]);
+            pos_hash.ent_scan_at = 0;       -- pick up the change right away
+            state_hash.dirty_bool = true;
+        end
+        if (item.tip ~= nil and imgui.IsItemHovered()) then imgui.SetTooltip(item.tip); end
+    end
+end
+
+-- Xbox controller on the full map, like the game's own map:
+-- left stick or D-pad scrolls, right stick (up/down) or the triggers zoom, LB / RB flip
+-- between the zone's maps, A finds you, X turns Follow me on or off, Y fits the map to
+-- the screen, B closes. While the full map is open those inputs don't reach the game.
+pcall(ffi.cdef, [[
+    typedef struct { uint16_t wButtons; uint8_t bLeftTrigger; uint8_t bRightTrigger;
+                     int16_t sThumbLX; int16_t sThumbLY; int16_t sThumbRX; int16_t sThumbRY; } mapnotes_pad_t;
+    typedef struct { uint32_t dwPacketNumber; mapnotes_pad_t Gamepad; } mapnotes_xstate_t;
+]]);
+pos_hash.pad = { lx = 0, ly = 0, zoom = 0, prev = 0, active = false };
+pos_hash.pad_used_buttons = 0x0001 + 0x0002 + 0x0004 + 0x0008 + 0x0100 + 0x0200 + 0x1000 + 0x4000 + 0x8000;
+
+function pos_hash.PadActive()
+    return config_hash.pad_map and state_hash.viewer_open_bool[1] and not state_hash.typing_bool and not ChatInputOpen();
+end
+
+function pos_hash.PadState(e)
+    local pad = pos_hash.pad;
+    if (not pos_hash.PadActive() or e.state == nil) then
+        pad.active, pad.lx, pad.ly, pad.zoom, pad.prev = false, 0, 0, 0, 0;
+        return;
+    end
+    local g = ffi.cast('mapnotes_xstate_t*', e.state).Gamepad;
+    local function Axis(v)
+        local n = tonumber(v) / 32767;
+        local dead_num = 0.24;
+        if (math.abs(n) < dead_num) then return 0; end
+        return (n > 0 and 1 or -1) * math.min(1, (math.abs(n) - dead_num) / (1 - dead_num));
+    end
+    local buttons_int = tonumber(g.wButtons) or 0;
+    local lx, ly = Axis(g.sThumbLX), Axis(g.sThumbLY);
+    if (bit.band(buttons_int, 0x0001) ~= 0) then ly = 1; end     -- D-pad up
+    if (bit.band(buttons_int, 0x0002) ~= 0) then ly = -1; end    -- down
+    if (bit.band(buttons_int, 0x0004) ~= 0) then lx = -1; end    -- left
+    if (bit.band(buttons_int, 0x0008) ~= 0) then lx = 1; end     -- right
+    local zoom_num = Axis(g.sThumbRY);
+    local trig_num = ((tonumber(g.bRightTrigger) or 0) - (tonumber(g.bLeftTrigger) or 0)) / 255;
+    if (math.abs(trig_num) > 0.15) then zoom_num = zoom_num + trig_num; end
+    pad.active, pad.lx, pad.ly, pad.zoom = true, lx, ly, Clamp(zoom_num, -1, 1);
+    -- Buttons act once per press.
+    local pressed_int = bit.band(buttons_int, bit.bnot(pad.prev or 0));
+    pad.prev = buttons_int;
+    if (bit.band(pressed_int, 0x0100) ~= 0) then pad.floor_step = (pad.floor_step or 0) - 1; end    -- LB
+    if (bit.band(pressed_int, 0x0200) ~= 0) then pad.floor_step = (pad.floor_step or 0) + 1; end    -- RB
+    if (bit.band(pressed_int, 0x1000) ~= 0) then pad.find_bool = true; end                          -- A
+    if (bit.band(pressed_int, 0x4000) ~= 0) then pad.follow_bool = true; end                        -- X
+    if (bit.band(pressed_int, 0x8000) ~= 0) then pad.fit_bool = true; end                           -- Y
+    -- Keep them from the game: your character doesn't run or turn the camera while you look at the map.
+    if (e.state_modified ~= nil) then
+        local m = ffi.cast('mapnotes_xstate_t*', e.state_modified).Gamepad;
+        m.sThumbLX, m.sThumbLY, m.sThumbRX, m.sThumbRY = 0, 0, 0, 0;
+        m.bLeftTrigger, m.bRightTrigger = 0, 0;
+        m.wButtons = bit.band(tonumber(m.wButtons) or 0, bit.bnot(pos_hash.pad_used_buttons));
+    end
+end
+
+-- Applies the controller to the full map's scrolling area (called inside it each frame).
+-- Returns the new map size when the zoom changed.
+function pos_hash.PadScroll(side_num, scroll_x, scroll_y)
+    local pad = pos_hash.pad;
+    local now_num = os.clock();
+    local dt_num = Clamp(now_num - (pad.drawn_at or now_num), 0, 0.1);
+    pad.drawn_at = now_num;
+    if (not pad.active or not pos_hash.PadActive()) then return side_num; end
+    local view_w, view_h = GetPair(imgui.GetWindowSize());
+    if (view_w == nil or imgui.SetScrollX == nil) then return side_num; end
+    local new_x, new_y = scroll_x, scroll_y;
+    if (pad.zoom ~= 0) then
+        -- Zoom around the middle of the view.
+        pad.zoom_acc = (pad.zoom_acc or 0) + pad.zoom * dt_num * (config_hash.map_zoom or 100) * 1.2;
+        if (math.abs(pad.zoom_acc) >= 1) then
+            local step_int = pad.zoom_acc > 0 and math.floor(pad.zoom_acc) or math.ceil(pad.zoom_acc);
+            pad.zoom_acc = pad.zoom_acc - step_int;
+            local center_x = (scroll_x + view_w / 2) / math.max(side_num, 1);
+            local center_y = (scroll_y + view_h / 2) / math.max(side_num, 1);
+            config_hash.map_zoom = Clamp((config_hash.map_zoom or 100) + step_int, map_zoom_min, map_zoom_max);
+            state_hash.dirty_bool = true;
+            side_num = math.floor(map_size_default * config_hash.map_zoom / 100);
+            new_x, new_y = center_x * side_num - view_w / 2, center_y * side_num - view_h / 2;
+        end
+    else
+        pad.zoom_acc = 0;
+    end
+    if (pad.lx ~= 0 or pad.ly ~= 0) then
+        -- Faster the further you push; panning pauses Follow me for a few seconds.
+        local speed_num = 900;
+        new_x = new_x + pad.lx * math.abs(pad.lx) * speed_num * dt_num;
+        new_y = new_y - pad.ly * math.abs(pad.ly) * speed_num * dt_num;
+        pad.pan_until = now_num + 4;
+    end
+    if (new_x ~= scroll_x or new_y ~= scroll_y) then
+        imgui.SetScrollX(math.max(0, new_x));
+        imgui.SetScrollY(math.max(0, new_y));
+    end
+    return side_num;
+end
+
+-- The zone-in packet says whether you're in a Mog House (its room number at 0xAA;
+-- 0x01FF everywhere else). The Mog House has no map, so the minimap hides there.
+function pos_hash.OnZoneIn(e)
+    if (e.size < 0xAC) then return; end
+    local ptr = ffi.cast('const uint8_t*', e.data);
+    local room_int = ffi.cast('const uint16_t*', ptr + 0xAA)[0];
+    pos_hash.in_mog_bool = (room_int ~= 0x01FF and room_int ~= 0);
 end
 
 -- Draws you (an arrow pointing where you face) and party/alliance dots on the shown picture.
@@ -911,24 +1226,28 @@ local function DrawPeople(zone_str, floor_int, origin_x, origin_y, side_num)
     local tip_str = nil;
     local people_arr = GetPeople(zone_str);
 
-    -- Party first so your arrow is drawn on top.
+    -- Enemies, NPCs and other players first, under everyone else.
+    local ok_bool, ent_tip = pcall(pos_hash.DrawEntities, draw_list, zone_str, floor_int, origin_x, origin_y, side_num, mouse_x, mouse_y);
+    if (ok_bool and ent_tip ~= nil) then tip_str = ent_tip; end
+
+    -- Party next so your arrow is drawn on top.
     for i = #people_arr, 1, -1 do
         local who_hash = people_arr[i];
         local key_str  = who_hash.kind == 'me' and 'me' or ('p' .. who_hash.name);
-        if (GetPictureFor(key_str, zone_str, who_hash.x, who_hash.y, who_hash.z) == floor_int) then
-            local mx_num, my_num = WorldToMap(calib_hash.pics[floor_int], who_hash.x, who_hash.y);
+        local on_pic, mx_num, my_num = nil, nil, nil;
+        if (who_hash.kind == 'me') then
+            on_pic, mx_num, my_num = GetMySpot(zone_str);      -- smoothed, so it glides
+        elseif (GetPictureFor(key_str, zone_str, who_hash.x, who_hash.y, who_hash.z) == floor_int) then
+            on_pic = floor_int;
+            mx_num, my_num = WorldToMap(calib_hash.pics[floor_int], who_hash.x, who_hash.y);
+        end
+        if (on_pic == floor_int) then
             if (mx_num ~= nil and mx_num >= -0.05 and mx_num <= 1.05 and my_num >= -0.05 and my_num <= 1.05) then
                 local cx = origin_x + mx_num * side_num;
                 local cy = origin_y + my_num * side_num;
                 if (who_hash.kind == 'me') then
                     -- Facing: yaw 0 is east and turns toward south, which is down on the map.
-                    local dx, dy = math.cos(who_hash.yaw or 0), math.sin(who_hash.yaw or 0);
-                    local px, py = -dy, dx;
-                    local tip  = { cx + dx * 10, cy + dy * 10 };
-                    local left = { cx - dx * 6 + px * 7, cy - dy * 6 + py * 7 };
-                    local rgt  = { cx - dx * 6 - px * 7, cy - dy * 6 - py * 7 };
-                    draw_list:AddTriangleFilled(tip, left, rgt, ToColor(me_color_arr));
-                    draw_list:AddTriangle(tip, left, rgt, ToColor(outline_color_arr), 2);
+                    pos_hash.DrawMe(draw_list, cx, cy, who_hash.yaw, mx_num, my_num);
                 else
                     local color_arr = who_hash.kind == 'party' and party_color_arr or alliance_color_arr;
                     draw_list:AddCircleFilled({ cx, cy }, 5, ToColor(color_arr), 12);
@@ -2034,7 +2353,7 @@ local function DrawPaths(zone_str, floor_int, files_int, origin_x, origin_y, sid
     local draw_list = imgui.GetWindowDrawList();
     if (draw_list == nil) then return; end
     for _, note_hash in pairs(GetNotes(zone_str)) do
-        if (type(note_hash.path) == 'table') then
+        if (type(note_hash.path) == 'table' and not pos_hash.NoteHidden(note_hash)) then
             rec_cfg.DrawTrail(draw_list, note_hash.path, floor_int, files_int, origin_x, origin_y, side_num, dot_color_hash[note_hash.color or ''] or pin_color_arr);
         end
     end
@@ -2330,7 +2649,7 @@ local function DrawViewerNotePicker(zone_str, floors_int)
             local note_hash = notes_hash[id_str];
             local text_str = (note_hash.text:gsub('%s+', ' '):sub(1, 40));
             if (text_str == '') then text_str = '(empty)'; end
-            if ((note_hash.pending and not note_hash.guess) or (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide])) then
+            if (pos_hash.NoteHidden(note_hash)) then
                 goto continue;
             end
             if (floors_int > 1) then text_str = ('%s  [map %d]'):fmt(text_str, note_hash.floor or 1); end
@@ -2964,18 +3283,17 @@ local function DrawViewer()
         end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Keep the map on your floor and centered on you as you move.'); end
         imgui.SameLine();
-        local party_arr = { config_hash.show_party };
-        if (imgui.Checkbox('Party##mapnotes_party', party_arr)) then
-            config_hash.show_party = party_arr[1];
+        local pad_arr = { config_hash.pad_map == true };
+        if (imgui.Checkbox('Controller##mapnotes_pad', pad_arr)) then
+            config_hash.pad_map = pad_arr[1];
             state_hash.dirty_bool = true;
         end
-        imgui.SameLine();
-        local alliance_arr = { config_hash.show_alliance };
-        if (imgui.Checkbox('Alliance##mapnotes_alliance', alliance_arr)) then
-            config_hash.show_alliance = alliance_arr[1];
-            state_hash.dirty_bool = true;
+        if (imgui.IsItemHovered()) then
+            imgui.SetTooltip('Use an Xbox controller on this map while it is open, like the game map:\n'
+                .. 'Left stick or D-pad: scroll the map\nRight stick up/down or RT/LT: zoom in/out\n'
+                .. 'LB / RB: previous / next map of the zone\nA: find me   X: Follow me on/off   Y: fit to screen   B: close\n'
+                .. 'Your character does not move while the map is open.');
         end
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('Party and alliance members show when they are close enough to be loaded on your screen.'); end
         imgui.SameLine();
         if (imgui.Button('Party locations')) then
             state_hash.party_open_bool[1] = not state_hash.party_open_bool[1];
@@ -3024,7 +3342,33 @@ local function DrawViewer()
             if (imgui.SmallButton('Clear line##mapnotes_clear_target')) then SetTarget(nil); end
         end
 
-        if (config_hash.follow_me and my_pic_int ~= nil) then
+        -- Controller buttons: flip maps, find me, Follow me, fit to screen.
+        local pad = pos_hash.pad;
+        if (pad.floor_step ~= nil and pad.floor_step ~= 0) then
+            if (#files_arr > 1) then
+                state_hash.viewer_floor_int = ((state_hash.viewer_floor_int - 1 + pad.floor_step) % #files_arr) + 1;
+                pad.pan_until = os.clock() + 4;     -- stay on the map you flipped to for a moment
+            end
+            pad.floor_step = 0;
+        end
+        if (pad.find_bool) then
+            pad.find_bool, pad.pan_until = false, nil;
+            if (my_pic_int ~= nil) then
+                state_hash.viewer_floor_int = my_pic_int;
+                state_hash.center_me_bool = true;
+            end
+        end
+        if (pad.follow_bool) then
+            pad.follow_bool, pad.pan_until = false, nil;
+            config_hash.follow_me = not config_hash.follow_me;
+            state_hash.dirty_bool = true;
+        end
+        local pad_fit_bool = pad.fit_bool == true;
+        pad.fit_bool = false;
+
+        -- Follow me (paused for a few seconds after you scroll with the controller).
+        local follow_bool = config_hash.follow_me and my_pic_int ~= nil and (pad.pan_until == nil or os.clock() > pad.pan_until);
+        if (follow_bool) then
             state_hash.viewer_floor_int = my_pic_int;
             state_hash.center_me_bool = true;
         end
@@ -3068,12 +3412,9 @@ local function DrawViewer()
         end
 
         local tex_hash = files_arr[floor_int] ~= nil and LoadTexture(files_arr[floor_int]) or nil;
-        -- Which pin is which.
+        -- Which pin or dot is which; untick one to hide that kind on both maps.
         imgui.TextColored(pin_color_arr, 'o'); imgui.SameLine(0, 2); imgui.TextDisabled('your notes'); imgui.SameLine();
-        for _, key_str in ipairs(guide_order_arr) do
-            imgui.SameLine();
-            imgui.TextColored(guide_color_hash[key_str], 'o'); imgui.SameLine(0, 2); imgui.TextDisabled(guide_label_hash[key_str]);
-        end
+        pos_hash.DrawDotToggles('viewer', true);
 
         local pending_int = CountPending(zone_str);
         if (pending_int > 0 and #files_arr > 0) then
@@ -3093,7 +3434,7 @@ local function DrawViewer()
         end
         imgui.PopItemWidth();
         imgui.SameLine();
-        local fit_bool = imgui.Button(config_hash.hug_map and 'Fit to screen' or 'Fit to window');
+        local fit_bool = imgui.Button(config_hash.hug_map and 'Fit to screen' or 'Fit to window') or pad_fit_bool;
         imgui.SameLine();
         if (imgui.Button('100%')) then
             config_hash.map_zoom = 100;
@@ -3190,6 +3531,10 @@ local function DrawViewer()
                 end
             end
 
+            -- The controller: scroll and zoom.
+            local pad_ok, pad_side = pcall(pos_hash.PadScroll, side_num, scroll_x, scroll_y);
+            if (pad_ok and pad_side ~= nil) then side_num = pad_side; end
+
             -- Reserve the map's full size so the area can scroll to all of it.
             imgui.Dummy({ side_num, side_num });
 
@@ -3210,9 +3555,23 @@ local function DrawViewer()
             if (cx_num ~= nil) then
                 local view_w, view_h = GetPair(imgui.GetWindowSize());
                 if (view_w ~= nil and imgui.SetScrollX ~= nil) then
-                    imgui.SetScrollX(math.max(0, cx_num * side_num - view_w / 2));
-                    imgui.SetScrollY(math.max(0, cy_num * side_num - view_h / 2));
+                    local want_x = math.max(0, cx_num * side_num - view_w / 2);
+                    local want_y = math.max(0, cy_num * side_num - view_h / 2);
+                    -- Following you: glide toward you instead of jumping, unless you're far off screen.
+                    local now_num = os.clock();
+                    local glide_bool = follow_bool and spot_hash == nil and state_hash.glide_at ~= nil and now_num - state_hash.glide_at < 0.5
+                                       and math.abs(want_x - scroll_x) < view_w and math.abs(want_y - scroll_y) < view_h;
+                    if (glide_bool) then
+                        local a_num = 1 - math.exp(-(now_num - state_hash.glide_at) * 10);
+                        want_x = scroll_x + (want_x - scroll_x) * a_num;
+                        want_y = scroll_y + (want_y - scroll_y) * a_num;
+                    end
+                    state_hash.glide_at = follow_bool and now_num or nil;
+                    imgui.SetScrollX(want_x);
+                    imgui.SetScrollY(want_y);
                 end
+            else
+                state_hash.glide_at = nil;
             end
             state_hash.center_me_bool = false;
             state_hash.center_spot_hash = nil;
@@ -3223,7 +3582,7 @@ local function DrawViewer()
             for _, id_str in ipairs(GetSortedIds(notes_hash)) do
                 local note_floor_int = notes_hash[id_str].floor or 1;
                 local note_hash = notes_hash[id_str];
-                local hidden_bool = (note_hash.pending and not note_hash.guess) or (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide]);
+                local hidden_bool = pos_hash.NoteHidden(note_hash);
                 if (not hidden_bool and (#files_arr <= 1 or note_floor_int == floor_int)) then table.insert(ids_arr, id_str); end
             end
 
@@ -3308,16 +3667,16 @@ local function DrawViewer()
                 imgui.EndPopup();
             end
 
-            -- You and your party, over the map but under nothing clickable.
+            -- Recorded paths, and the one being recorded.
+            pcall(DrawPaths, zone_str, floor_int, #files_arr, origin_x, origin_y, side_num);
+
+            -- You, your party and what's around you, over the map but under nothing clickable.
             pcall(DrawTargetLine, zone_str, floor_int, origin_x, origin_y, side_num);
             local ok_bool, err_str = pcall(DrawPeople, zone_str, floor_int, origin_x, origin_y, side_num);
             if (not ok_bool and not pos_hash.marker_err) then
                 pos_hash.marker_err = true;
                 Log('Could not draw player markers: ' .. tostring(err_str));
             end
-
-            -- Recorded paths, and the one being recorded.
-            pcall(DrawPaths, zone_str, floor_int, #files_arr, origin_x, origin_y, side_num);
 
             -- Double-click empty map to drop a new note there.
             local any_hovered_bool = imgui.IsAnyItemHovered ~= nil and imgui.IsAnyItemHovered() or false;
@@ -3363,6 +3722,8 @@ local function DrawMinimap()
     if (not config_hash.minimap_on or state_hash.viewer_open_bool[1]) then return; end
     local zone_str = GetZone();
     if (zone_str == nil) then return; end
+    -- No map here (Mog House, cloisters, other small rooms): no minimap either.
+    if (pos_hash.in_mog_bool or #FindMapFiles(zone_str) == 0) then return; end
 
     local full_bool, close_bool, open_id_str = false, false, nil;
     local zoom_num = Clamp(config_hash.minimap_zoom or 150, minimap_zoom_min, minimap_zoom_max);
@@ -3408,14 +3769,37 @@ local function DrawMinimap()
         if (imgui.SmallButton('+##mapnotes_mini_in')) then zoom_num = zoom_num * 1.15; end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Look closer (mouse wheel works too).'); end
         imgui.SameLine(0, 3);
+        if (imgui.SmallButton('Dots##mapnotes_mini_dots')) then imgui.OpenPopup('##mapnotes_mini_dots_menu'); end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Choose what shows: enemies, NPCs, players, party, recorded paths,\nyour grid square above your arrow...'); end
+        if (ComboOpened(imgui.BeginPopup('##mapnotes_mini_dots_menu'))) then
+            pos_hash.DrawDotToggles('mini', false);
+            imgui.EndPopup();
+        end
+        imgui.SameLine(0, 3);
         if (imgui.SmallButton('x##mapnotes_mini_close')) then close_bool = true; end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Turn the minimap off. /mn mini turns it back on.'); end
-        imgui.SameLine();
-        local where_str = GetZoneName(zone_str);
-        if (my_mx ~= nil) then where_str = where_str .. ' (' .. GridName(my_mx, my_my) .. ')'; end
-        if (#files_arr > 1) then where_str = where_str .. ' map ' .. floor_int; end
-        imgui.TextUnformatted(where_str);
-        if (imgui.IsItemHovered()) then imgui.SetTooltip(where_str); end
+
+        -- Zone name and grid square on their own line, shrunk to always fit the width.
+        local grid_str = my_mx ~= nil and GridName(my_mx, my_my) or '?';
+        if (#files_arr > 1) then grid_str = grid_str .. ' map ' .. floor_int; end
+        local name_str = GetZoneName(zone_str);
+        local full_str = ('%s (%s)'):fmt(name_str, grid_str);
+        local line_w = GetPair(imgui.GetContentRegionAvail()) or 200;
+        local text_w = GetPair(imgui.CalcTextSize(full_str)) or 0;
+        local scale_num = (text_w > line_w and text_w > 0) and math.max(0.6, line_w / text_w) or 1;
+        local scaled_bool = scale_num < 1 and imgui.SetWindowFontScale ~= nil;
+        if (scaled_bool) then imgui.SetWindowFontScale(scale_num); end
+        if (text_w * (scaled_bool and scale_num or 1) > line_w + 1) then
+            -- Still too wide at the smallest size: shorten the name, keep the grid square whole.
+            local keep_int = #name_str;
+            while (keep_int > 3 and (GetPair(imgui.CalcTextSize(('%s.. (%s)'):fmt(name_str:sub(1, keep_int), grid_str))) or 0) > line_w) do
+                keep_int = keep_int - 1;
+            end
+            full_str = ('%s.. (%s)'):fmt(name_str:sub(1, keep_int), grid_str);
+        end
+        imgui.TextUnformatted(full_str);
+        if (scaled_bool) then imgui.SetWindowFontScale(1); end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip(('%s (%s)'):fmt(name_str, grid_str)); end
 
         local border_arg = ImGuiChildFlags_Borders or ImGuiChildFlags_Border or true;
         if (imgui.BeginChild('##mapnotes_minicanvas', { 0, 0 }, border_arg, minicanvas_flags_int)) then
@@ -3439,8 +3823,9 @@ local function DrawMinimap()
                     local o = start_num + size_num / 2 - center_num * side_num;
                     return math.min(start_num, math.max(start_num + size_num - side_num, o));
                 end
-                local origin_x = math.floor(Place(view_x, view_w, my_mx or 0.5));
-                local origin_y = math.floor(Place(view_y, view_h, my_my or 0.5));
+                -- Not rounded to whole pixels, so the map glides as you walk.
+                local origin_x = Place(view_x, view_w, my_mx or 0.5);
+                local origin_y = Place(view_y, view_h, my_my or 0.5);
 
                 imgui.SetCursorScreenPos({ origin_x, origin_y });
                 imgui.Image(tex_hash.id, { side_num, side_num });
@@ -3449,7 +3834,7 @@ local function DrawMinimap()
                 local notes_hash = GetNotes(zone_str);
                 for _, id_str in ipairs(GetSortedIds(notes_hash)) do
                     local note_hash = notes_hash[id_str];
-                    local hidden_bool = (note_hash.pending and not note_hash.guess) or (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide]);
+                    local hidden_bool = pos_hash.NoteHidden(note_hash);
                     if (not hidden_bool and (#files_arr <= 1 or (note_hash.floor or 1) == floor_int)) then
                         local x_num = origin_x + note_hash.mx * side_num;
                         local y_num = origin_y + note_hash.my * side_num;
@@ -3613,6 +3998,7 @@ local function DrawSearchWindow()
         if (note_hash.guide ~= nil and config_hash.guides_hidden[note_hash.guide]) then
             config_hash.guides_hidden[note_hash.guide] = false;
         end
+        if (type(note_hash.group) == 'string' and note_hash.group:sub(1, 1) == 'r') then config_hash.show_paths = true; end
         local placed_bool = not note_hash.pending or note_hash.guess;
         if (placed_bool) then note_hash.shown = true; end
         state_hash.dirty_bool = true;
@@ -3792,6 +4178,12 @@ local function DrawManager()
                 end
             end
         end
+        local paths_arr = { config_hash.show_paths == true };
+        if (imgui.Checkbox('Recorded paths##mapnotes_mgr_paths', paths_arr)) then
+            config_hash.show_paths = paths_arr[1];
+            Save();
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Show the trails and pins you saved with Record path'); end
 
         imgui.Separator();
         local zone_str = DrawZonePicker();
@@ -3871,6 +4263,10 @@ local function ShowHelp()
     Log('/mn size <8-48>    - set the note text size');
     Log('/mn autoopen       - toggle using this map instead of the game map');
     Log('/mn me|party|alliance - toggle the markers for you, your party or your alliance');
+    Log('/mn mobs|npcs|pcs  - toggle the dots for enemies, NPCs or other players');
+    Log('/mn paths          - toggle showing recorded paths');
+    Log('/mn grid           - toggle your grid square (like J-6) above your arrow');
+    Log('/mn pad            - toggle using an Xbox controller on the full map');
     Log('/mn clearmine      - back up and remove all your own notes (wiki notes stay)');
     Log('/mn restoremine    - bring back the notes from the last backup');
     Log('/mn search [text]  - find notes, EXP camps and coffer spots');
@@ -3995,8 +4391,10 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         config_hash.auto_open = not config_hash.auto_open;
         Save();
         Log('Use this map instead of the game map: ' .. tostring(config_hash.auto_open));
-    elseif (action_str == 'me' or action_str == 'party' or action_str == 'alliance' or action_str == 'follow' or action_str == 'far' or action_str == 'route' or action_str == 'typing') then
-        local key_str = (action_str == 'follow' and 'follow_me') or (action_str == 'far' and 'far_party') or (action_str == 'route' and 'walk_route') or (action_str == 'typing' and 'hide_typing') or ('show_' .. action_str);
+    elseif (action_str == 'me' or action_str == 'party' or action_str == 'alliance' or action_str == 'follow' or action_str == 'far' or action_str == 'route' or action_str == 'typing'
+            or action_str == 'mobs' or action_str == 'npcs' or action_str == 'pcs' or action_str == 'paths' or action_str == 'grid' or action_str == 'pad') then
+        local key_str = (action_str == 'follow' and 'follow_me') or (action_str == 'far' and 'far_party') or (action_str == 'route' and 'walk_route') or (action_str == 'typing' and 'hide_typing')
+                     or (action_str == 'grid' and 'grid_on_me') or (action_str == 'pad' and 'pad_map') or ('show_' .. action_str);
         config_hash[key_str] = not config_hash[key_str];
         Save();
         Log(('%s: %s'):fmt(key_str, tostring(config_hash[key_str])));
@@ -4115,6 +4513,12 @@ end);
 -- XInput button 13 is B on Xbox controllers (same numbering tCrossBar uses).
 local xinput_b_int = 13;
 ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
+    -- Buttons the full map uses (D-pad, LB, RB, A, X, Y) don't reach the game while it's open.
+    if (e.button ~= xinput_b_int and type(e.button) == 'number' and e.button >= 0 and e.button < 16
+        and bit.band(pos_hash.pad_used_buttons, bit.lshift(1, e.button)) ~= 0 and pos_hash.PadActive()) then
+        e.blocked = true;
+        return;
+    end
     if (e.button ~= xinput_b_int or not config_hash.pad_close) then return; end
     if (ChatInputOpen()) then return; end
     if (e.state ~= 1) then
@@ -4125,6 +4529,15 @@ ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
     if (CloseTopWindow()) then
         e.blocked = true;
         state_hash.b_blocked_bool = true;
+    end
+end);
+
+-- The whole controller state, every poll: the full map's sticks and buttons.
+ashita.events.register('xinput_state', 'mapnotes_xinput_state_cb', function (e)
+    local ok_bool, err_str = pcall(pos_hash.PadState, e);
+    if (not ok_bool and not pos_hash.pad_err) then
+        pos_hash.pad_err = true;
+        Log('Controller on the map: ' .. tostring(err_str));
     end
 end);
 
@@ -4162,6 +4575,7 @@ end);
 -- 0x04 server id (uint32), 0x08 zone (int16), 0x0C x, 0x10 height, 0x14 y (floats).
 ashita.events.register('packet_in', 'mapnotes_packet_in_cb', function (e)
     if (e.id == 0x029) then pcall(NmOnPacket, e); return; end
+    if (e.id == 0x00A) then pcall(pos_hash.OnZoneIn, e); return; end
     if (e.id ~= 0xA0 or e.size < 0x18) then return; end
     pcall(function ()
         local ptr = ffi.cast('const uint8_t*', e.data);

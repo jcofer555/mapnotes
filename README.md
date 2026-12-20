@@ -48,6 +48,21 @@ In the map window:
 | Typing in the game's chat line | Map Notes windows step aside so the chat shows, and come back when you finish typing (`/mn typing` turns this off) |
 | **100%** | Put the map back to its normal size |
 | **Escape**, or **B** on an Xbox controller | One press closes the note editor, then the map window, then the party list. B can be turned off in the manager. |
+| Checkboxes under the map buttons | Each kind of pin or dot has a colored checkbox: untick it to hide that kind on both maps (wiki sets, **Recorded paths**, **Enemies**, **NPCs**, **Players**, **Party**, **Alliance**, **Grid above me**) |
+
+### Xbox controller on the full map
+
+While the full map is open, the controller works it like the game's own map (turn it off with the **Controller** checkbox or `/mn pad`). Your character doesn't move or turn the camera while the map is open; close it with B and everything goes back to the game.
+
+| Button | What it does |
+| --- | --- |
+| Left stick or D-pad | Scroll the map (faster the further you push). It pauses Follow me for a few seconds |
+| Right stick up / down, or RT / LT | Zoom in / out |
+| LB / RB | Previous / next map of the zone |
+| A | Find me: your floor, scrolled to you |
+| X | Follow me on / off |
+| Y | Fit the map to the screen |
+| B | Close the map |
 
 Your own pins are red when the note is hidden and blue when it's shown. Wiki pins have a color per set: EXP camps green, cure burn camps cyan, BST burn camps purple, BST solo camps pink, coffer spots orange and clamming points brown. They keep their color and get a white ring when the note is open. Wiki pins can't be dragged, so they stay where the wiki puts them. Any pin turns gold for a few seconds after you pick it. A legend under the map buttons shows which is which.
 
@@ -62,20 +77,25 @@ A small map that can stay open all the time. It's on by default and shows the zo
 | **-** / **+**, or the **mouse wheel** over the minimap | See more of the map, or look closer |
 | Drag the minimap | Move it. Drag an edge or corner to resize it. Its spot, size and zoom are remembered |
 | Hover / click a pin | Show the note's text / open that note on the full map |
+| **Dots** button | Choose what shows: enemies, NPCs, players, party, alliance, recorded paths, the wiki sets, and your grid square above your arrow |
 | **x** button | Turn the minimap off. `/mn mini` turns it back on |
 
-It shows the same pins, your arrow, party dots and the line to a selected note as the full map. Closing the full map any other way (its close box, Escape, B, or closing the game's map) also brings the minimap back. Escape and B never close the minimap.
+The zone name and your grid square (like `J-6`) sit on their own line under the buttons and shrink to fit however narrow the minimap is. The minimap hides itself where there is no map: inside your Mog House, in cloisters and other small areas with no map picture. It comes back when you leave.
+
+It shows the same pins, your arrow, dots and the line to a selected note as the full map. Closing the full map any other way (its close box, Escape, B, or closing the game's map) also brings the minimap back. Escape and B never close the minimap.
 
 ## You and your party on the map
 
-On the map of the zone you're in, a gold arrow shows where you are and which way you're facing. It moves as you move. When you open the map for your own zone, it opens on the floor you're on and scrolls to you.
+On the map of the zone you're in, a big gold arrow with a white edge shows where you are, with a soft glow around it and a light cone pointing the way you're facing. It glides smoothly as you move, and with **Grid above me** on (the default) your grid square, like `J-6`, floats above it.
+
+Around you, dots show what the game has loaded nearby, like the game's own map: **enemies** in red, **NPCs** in light purple and **other players** in white (dead enemies and doors are left out). Hover a dot for its name. Each kind has its own checkbox under the map buttons and in the minimap's **Dots** menu. When you open the map for your own zone, it opens on the floor you're on and scrolls to you.
 
 | Control | What it does |
 | --- | --- |
 | **Find me** | Switch to your floor and scroll the map to you |
 | **Follow me** | Keep the map on your floor and centered on you as you move |
-| **Party** | Show party members as green dots (on by default) |
-| **Alliance** | Show alliance members as light blue dots (off by default) |
+| **Party** checkbox | Show party members as green dots (on by default) |
+| **Alliance** checkbox | Show alliance members as light blue dots (off by default) |
 | **Party locations** | Open a list of everyone in your party and alliance: their zone, map grid square (like `H-8`), X/Y/Z position, map floor, and how far they are from you. Click a name to open that zone's map at their spot and make their marker flash for a few seconds (it shows even if their Party or Alliance dots are turned off) |
 
 Under the buttons, the map shows your own coordinates as they change: your grid square, X, Y and Z, and which map you're on in zones with several. Hover over a dot or the arrow to see the name. Party and alliance members show anywhere in your zone. Nearby members come from the characters loaded on your screen; for those farther away, mapnotes asks the server where they are every few seconds while the map or the party list is open, the same request the game's own map sends. Far-away positions refresh every few seconds instead of every frame. Type `/mn far` to turn the request off, which limits dots to nearby members. Members in other zones aren't shown on your zone's map.
@@ -120,6 +140,7 @@ Click **Record path** (in the map window or the manager) or type `/mn rec` to re
 - **Pause** / **Resume** stops and starts the dots. Pick the path color, then type the note's name and details.
 - If you change zones, the part in the old zone is saved and recording goes on in the new zone as "(part 2)" and so on.
 - Click **Save note** when you're done. The note's pin sits at the start of the path with the name and details, the path stays on the map as a trail of dots, and each mark becomes its own pin. **Cancel** throws the recording away.
+- Saved paths show or hide together with the **Recorded paths** checkbox (under the map buttons, in the minimap's **Dots** menu, in the manager, or `/mn paths`), like the other kinds of dots. The one you're recording always shows.
 
 | Command | What it does |
 | --- | --- |
@@ -170,6 +191,10 @@ The note editor lets you:
 | `/mn size <8-48>` | Set the default note text size |
 | `/mn autoopen` | Turn "use this map instead of the game map" on or off |
 | `/mn me` / `/mn party` / `/mn alliance` | Turn the marker for you, your party or your alliance on or off |
+| `/mn mobs` / `/mn npcs` / `/mn pcs` | Turn the dots for enemies, NPCs or other players on or off |
+| `/mn paths` | Show or hide recorded paths (their trail and pins) |
+| `/mn grid` | Show or hide your grid square above your arrow |
+| `/mn pad` | Turn the Xbox controller on the full map on or off |
 | `/mn clearmine` | Save your own notes to a backup file in the addon folder, then remove them (wiki notes stay) |
 | `/mn restoremine` | Bring back the notes from the last backup |
 | `/mn search [text]` | Open the search window, optionally with text already typed |
