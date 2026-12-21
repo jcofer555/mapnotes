@@ -248,3 +248,6 @@ Notes saved by version 1.x, which sat on top of the game's map, are moved onto t
 - XIUI draws above every ImGui window. The map can only beat it by hiding it while the map is open (see the manager setting above).
 - Your marker's position comes from the HorizonXI wiki's map data where it has it, and otherwise from the game's own map table, read the same way the boussole addon does. In some dungeons with many maps the wiki pictures may not line up one to one with the game's floors, so the marker can land on the wrong floor there. `/mn where` shows what mapnotes worked out.
 - Far-away party and alliance members are only shown in the zone you're in, because the server only reports members in your zone.
+
+## Window snapping
+While you drag a window, its edges snap to the edges of other windows within 10 pixels: this addon's own windows, the windows of jcofer555's other addons that have it (eventtracker, mapnotes, xmacro, infomanager), and the edges of the screen. Side by side windows also line up their tops or bottoms, and stacked windows line up their left or right sides. It lives in `winsnap.lua`, which is the same file in each of those addons.

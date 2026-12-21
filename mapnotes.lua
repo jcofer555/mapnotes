@@ -5,6 +5,7 @@ addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeho
 
 require 'common';
 local imgui    = require 'imgui';
+require('winsnap').install('mapnotes'); -- snap windows to the other addons' windows
 local settings = require 'settings';
 local chat     = require 'chat';
 local ffi      = require 'ffi';
