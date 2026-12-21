@@ -157,6 +157,14 @@ Click **Record path** (in the map window or the manager) or type `/mn rec` to re
 
 Any of your own notes can get a pin color in the note editor.
 
+## Notes for all your characters
+
+Every note is shared by all your characters: a note added on one character shows up on the others too. That includes the notes from the wiki, which are added once for everyone. If two characters are logged in at the same time, a note one of them adds shows up on the other within a few seconds.
+
+To keep a note for one character, open it in the editor and tick **Only this character**. Notes marked that way are listed with "(this character)" in the manager and only show for that character.
+
+When you first load version 2.40, the notes of every character that has used mapnotes on this PC are combined into the shared set. A note that's exactly the same on two characters is kept once, and a wiki set is kept once.
+
 ## The notes manager
 
 Type `/mn` to open the manager. In it you can:
@@ -167,6 +175,7 @@ Type `/mn` to open the manager. In it you can:
 - Turn **Always on top** on or off. It's on by default, and it keeps the map window and the other Map Notes windows in front of other addons' windows and the game menus. Other windows still come forward while you click or drag them. The same checkbox is at the top of the map window.
 - Turn **Hide XIUI and other overlays while the map is open** on or off. It shows under Always on top and only works while that is on. It's on by default. XIUI and some other addons draw on a layer above every window, so no window can cover them. While the map is open, this setting hides Ashita's text and picture overlays, and XIUI hides itself the same way it does for the game map. They come back when the map closes.
 - Turn **Show where I am on the map** on or off. It's on by default.
+- Turn **New notes are for this character only** on or off. It's off by default, so new notes and recorded paths are shared by all your characters (`/mn charonly`).
 - Set the default text size for notes.
 - Pick a zone and see its notes in a list. Tick a note's checkbox to show it on the map, so you can show just some of them. Click a note's text to find it on the map, or use **Edit** and **Delete**.
 
@@ -176,6 +185,7 @@ The note editor lets you:
 
 - Change the text (up to 512 characters, and it can span several lines).
 - Choose whether the note is shown on the map.
+- Tick **Only this character** to keep the note for the character you're on. Untick it to share it with all your characters again. For a recorded path, this applies to the whole path and its marks.
 - Choose which floor the note is on, for zones with more than one map.
 - Give the note its own text size.
 - Give your own notes a pin color (Default is red when hidden, blue when shown).
@@ -191,6 +201,7 @@ The note editor lets you:
 | `/mn add [text]` | Add a note in your current zone. Without text, it opens the editor |
 | `/mn rec` | Record your path as a note (see Recording a path) |
 | `/mn show` / `/mn hide` | Show or hide every note in your current zone |
+| `/mn charonly` | Make new notes shared by all your characters (normal) or for this character only |
 | `/mn size <8-48>` | Set the default note text size |
 | `/mn autoopen` | Turn "use this map instead of the game map" on or off |
 | `/mn me` / `/mn party` / `/mn alliance` | Turn the marker for you, your party or your alliance on or off |
@@ -227,7 +238,7 @@ Files are named by zone ID:
 
 ## Saved data
 
-Notes and settings are saved per character by Ashita, in `HorizonXI\Game\config\addons\mapnotes\`. Each note keeps its text, its position on the map, its floor, whether it's shown, and its text size.
+Shared notes are saved in `HorizonXI\Game\config\addons\mapnotes\shared_notes.lua`. Settings and notes marked "Only this character" are saved per character by Ashita, in a folder for each character under `HorizonXI\Game\config\addons\mapnotes\`. Each note keeps its text, its position on the map, its floor, whether it's shown, and its text size.
 
 Notes saved by version 1.x, which sat on top of the game's map, are moved onto the new maps automatically the first time you load version 2. They go on floor 1, so check that dungeon notes landed on the right floor.
 

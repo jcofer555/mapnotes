@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.39';
+addon.version   = '2.40';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -86,9 +86,12 @@ local menu_ptr_int = ashita.memory.find('FFXiMain.dll', 0, '8B480C85C974??8B5108
 local default_settings_hash = T{
     font_size   = 14,       -- note text size for notes without their own size
     next_id     = 1,
-    -- zones[zone_id_str][note_id_str] = { text, mx, my, floor, shown, size }
+    -- zones[zone_id_str][note_id_str] = { text, mx, my, floor, shown, size, char = true }
     -- mx/my are 0-1 across the map picture; floor is which map of the zone it is on.
+    -- Only this character's own notes (char = true) are kept here. Every other note is shared
+    -- by all characters in config\addons\mapnotes\shared_notes.lua (see state_hash.share).
     zones       = T{ },
+    new_char    = false,    -- new notes are for this character only (otherwise shared)
     auto_open   = true,     -- open this map whenever the game's map opens
     map_zoom    = 100,      -- map size in percent of 512 pixels
     hug_map     = true,     -- the map window fits snugly around the map; resizing it resizes the map
@@ -134,6 +137,7 @@ local default_settings_hash = T{
 local config_hash = settings.load(default_settings_hash);
 
 local state_hash = {
+    zones               = T{ },     -- every note you can see: shared ones plus this character's own
     manager_open_bool   = { false },
     view_zone_str       = nil,      -- zone listed in the manager; nil = follow the current zone
     edit_hash           = nil,      -- { zone_str, id_str, buffer }
@@ -168,7 +172,395 @@ local function Log(message_str)
     print(chat.header(addon.name):append(chat.message(message_str)));
 end
 
+---------------------------------------------------------------------------
+-- Shared notes: every character sees the same notes, kept in
+-- config\addons\mapnotes\shared_notes.lua. A note with char = true belongs to one
+-- character only and stays in that character's settings file.
+-- (Inside do ... end: the file is at Lua's limit of 200 top-level locals.)
+---------------------------------------------------------------------------
+do
+local share = {
+    data  = { next_id = 1, guides_added = { }, guides_version = { }, migrated = { } },
+    rev   = nil,    -- token written in the file's first line; changes on every write
+    body  = nil,    -- the notes text we last wrote or read (to skip writes that change nothing)
+    known = { },    -- 'zone:id' of shared notes as they were at the last read or write
+    check_at = 0,
+};
+state_hash.share = share;
+
+function share.Dir()
+    return AshitaCore:GetInstallPath() .. '\\config\\addons\\mapnotes\\';
+end
+
+function share.Path()
+    return share.Dir() .. 'shared_notes.lua';
+end
+
+-- The settings folder of the character you're on (like Name_12345), or 'defaults'.
+function share.Folder()
+    local ok_bool, path_str = pcall(settings.settings_path);
+    if (not ok_bool or type(path_str) ~= 'string') then return 'defaults'; end
+    return path_str:match('([^\\/]+)[\\/]*$') or 'defaults';
+end
+
+function share.NewId()
+    local id_str = tostring(share.data.next_id);
+    share.data.next_id = share.data.next_id + 1;
+    return id_str;
+end
+
+function share.ReadRev()
+    local file = io.open(share.Path(), 'r');
+    if (file == nil) then return nil; end
+    local line_str = file:read('*l') or '';
+    file:close();
+    return line_str:match('^%-%- mapnotes shared notes, rev (%S+)');
+end
+
+function share.ReadDisk()
+    local ok_bool, result = pcall(dofile, share.Path());
+    if (ok_bool and type(result) == 'table') then return result; end
+    return nil;
+end
+
+-- Lua text for a value (notes hold strings, numbers, booleans and small tables).
+function share.Ser(value, out_arr)
+    local kind_str = type(value);
+    if (kind_str == 'string') then
+        table.insert(out_arr, ('%q'):format(value));
+    elseif (kind_str == 'number') then
+        if (value == math.floor(value) and math.abs(value) < 2^53) then
+            table.insert(out_arr, ('%d'):format(value));
+        else
+            table.insert(out_arr, ('%.10g'):format(value));
+        end
+    elseif (kind_str == 'boolean') then
+        table.insert(out_arr, tostring(value));
+    elseif (kind_str == 'table') then
+        table.insert(out_arr, '{');
+        local n_int = #value;
+        for i = 1, n_int do
+            share.Ser(value[i], out_arr);
+            table.insert(out_arr, ',');
+        end
+        local keys_arr = { };
+        for k in pairs(value) do
+            if (type(k) == 'string' or (type(k) == 'number' and (k < 1 or k > n_int or k ~= math.floor(k)))) then
+                table.insert(keys_arr, k);
+            end
+        end
+        table.sort(keys_arr, function (a, b) return tostring(a) < tostring(b); end);
+        for _, k in ipairs(keys_arr) do
+            if (type(k) == 'string' and k:match('^[%a_][%w_]*$')) then
+                table.insert(out_arr, k .. '=');
+            else
+                table.insert(out_arr, '[');
+                share.Ser(k, out_arr);
+                table.insert(out_arr, ']=');
+            end
+            share.Ser(value[k], out_arr);
+            table.insert(out_arr, ',');
+        end
+        table.insert(out_arr, '}');
+    else
+        table.insert(out_arr, 'nil');
+    end
+end
+
+-- The file's text (without its first line), and the set of shared notes in it.
+function share.Build()
+    local out_arr = { 'return {\n', 'next_id = ', tostring(share.data.next_id), ',\n' };
+    for _, key_str in ipairs({ 'guides_added', 'guides_version', 'migrated' }) do
+        table.insert(out_arr, key_str .. ' = ');
+        share.Ser(share.data[key_str] or { }, out_arr);
+        table.insert(out_arr, ',\n');
+    end
+    table.insert(out_arr, 'zones = {\n');
+    local known_hash = { };
+    local zones_arr = { };
+    for zone_str in pairs(state_hash.zones) do table.insert(zones_arr, zone_str); end
+    table.sort(zones_arr, function (a, b) return (tonumber(a) or 0) < (tonumber(b) or 0); end);
+    for _, zone_str in ipairs(zones_arr) do
+        local ids_arr = { };
+        for id_str, note_hash in pairs(state_hash.zones[zone_str]) do
+            if (not note_hash.char) then table.insert(ids_arr, id_str); end
+        end
+        if (#ids_arr > 0) then
+            table.sort(ids_arr, function (a, b) return (tonumber(a) or 0) < (tonumber(b) or 0); end);
+            table.insert(out_arr, ('[%q] = {\n'):format(zone_str));
+            for _, id_str in ipairs(ids_arr) do
+                table.insert(out_arr, ('  [%q] = '):format(id_str));
+                share.Ser(state_hash.zones[zone_str][id_str], out_arr);
+                table.insert(out_arr, ',\n');
+                known_hash[zone_str .. ':' .. id_str] = true;
+            end
+            table.insert(out_arr, '},\n');
+        end
+    end
+    table.insert(out_arr, '},\n}\n');
+    return table.concat(out_arr), known_hash;
+end
+
+-- Notes another game window (another character) saved since our last look are added in.
+function share.MergeDisk(disk_hash)
+    if (type(disk_hash) ~= 'table') then return; end
+    share.data.next_id = math.max(share.data.next_id, tonumber(disk_hash.next_id) or 1);
+    for name_str, v in pairs(disk_hash.migrated or { }) do share.data.migrated[name_str] = v; end
+    for zone_str, notes_hash in pairs(disk_hash.zones or { }) do
+        for id_str, note_hash in pairs(notes_hash) do
+            local key_str = zone_str .. ':' .. id_str;
+            local here_hash = state_hash.zones[zone_str];
+            if (not share.known[key_str] and (here_hash == nil or here_hash[id_str] == nil)) then
+                state_hash.zones[zone_str] = here_hash or T{ };
+                state_hash.zones[zone_str][id_str] = T(note_hash);
+            end
+        end
+    end
+end
+
+-- Writes the shared notes (if anything changed). Notes saved meanwhile by another
+-- game window are kept.
+function share.Write()
+    local disk_rev = share.ReadRev();
+    if (disk_rev ~= nil and disk_rev ~= share.rev) then share.MergeDisk(share.ReadDisk()); end
+    local body_str, known_hash = share.Build();
+    if (body_str == share.body and disk_rev == share.rev) then return; end
+    local rev_str = ('%d-%d'):format(os.time(), math.random(100000, 999999));
+    local text_str = '-- mapnotes shared notes, rev ' .. rev_str .. ' (notes every character sees)\n' .. body_str;
+    local file = io.open(share.Path(), 'w');
+    if (file == nil) then
+        pcall(ashita.fs.create_directory, share.Dir());
+        file = io.open(share.Path(), 'w');
+    end
+    if (file == nil) then
+        Log('Could not save the shared notes: ' .. share.Path());
+        return;
+    end
+    file:write(text_str);
+    file:close();
+    share.rev, share.body, share.known = rev_str, body_str, known_hash;
+end
+
+-- Keeps this character's settings file holding just its own notes, and writes the shared file.
+function share.Sync()
+    if (share.loaded ~= true) then return; end
+    local own_hash = T{ };
+    for zone_str, notes_hash in pairs(state_hash.zones) do
+        for id_str, note_hash in pairs(notes_hash) do
+            if (note_hash.char) then
+                own_hash[zone_str] = own_hash[zone_str] or T{ };
+                own_hash[zone_str][id_str] = note_hash;
+            end
+        end
+    end
+    config_hash.zones = own_hash;
+    config_hash.next_id = share.data.next_id;
+    local ok_bool, err = pcall(share.Write);
+    if (not ok_bool) then Log('Shared notes not saved: ' .. tostring(err)); end
+end
+
+-- Puts one character's notes into the shared set. Wiki sets are added once (from the first
+-- character that has them); a note just like one already shared is skipped.
+function share.Absorb(zones_hash, added_hash, version_hash)
+    added_hash, version_hash = added_hash or { }, version_hash or { };
+    local take_hash = { };
+    for key_str, v in pairs(added_hash) do
+        if (v == true and share.data.guides_added[key_str] ~= true) then take_hash[key_str] = true; end
+    end
+    local seen_hash = { };
+    local function Sig(zone_str, note_hash)
+        return ('%s|%s|%s|%.4f|%.4f'):format(zone_str, tostring(note_hash.text), tostring(note_hash.floor),
+            tonumber(note_hash.mx) or 0, tonumber(note_hash.my) or 0);
+    end
+    for zone_str, notes_hash in pairs(state_hash.zones) do
+        for _, note_hash in pairs(notes_hash) do
+            if (note_hash.guide == nil) then seen_hash[Sig(zone_str, note_hash)] = true; end
+        end
+    end
+    local groups_hash = { };
+    local count_int = 0;
+    for zone_str, notes_hash in pairs(zones_hash or { }) do
+        if (type(notes_hash) == 'table') then
+            for _, note_hash in pairs(notes_hash) do
+                local take_bool = false;
+                if (type(note_hash) ~= 'table' or note_hash.char) then
+                    take_bool = false;
+                elseif (note_hash.guide ~= nil) then
+                    take_bool = take_hash[note_hash.guide] == true;
+                else
+                    local sig_str = Sig(zone_str, note_hash);
+                    take_bool = not seen_hash[sig_str];
+                    seen_hash[sig_str] = true;
+                end
+                if (take_bool) then
+                    local id_str = share.NewId();
+                    local copy_hash = T{ };
+                    for k, v in pairs(note_hash) do copy_hash[k] = v; end
+                    if (type(copy_hash.group) == 'string') then
+                        groups_hash[copy_hash.group] = groups_hash[copy_hash.group] or ('r' .. id_str);
+                        copy_hash.group = groups_hash[copy_hash.group];
+                    end
+                    state_hash.zones[zone_str] = state_hash.zones[zone_str] or T{ };
+                    state_hash.zones[zone_str][id_str] = copy_hash;
+                    if (copy_hash.guide == nil) then count_int = count_int + 1; end
+                end
+            end
+        end
+    end
+    for key_str, v in pairs(added_hash) do
+        if (take_hash[key_str]) then
+            share.data.guides_added[key_str] = true;
+            share.data.guides_version[key_str] = version_hash[key_str] or 1;
+        elseif (v == false and share.data.guides_added[key_str] == nil) then
+            share.data.guides_added[key_str] = false;
+        end
+    end
+    return count_int;
+end
+
+-- Every other character's settings folder that was never shared yet: share its notes now.
+function share.ScanOthers(current_str)
+    local names_hash = { };
+    local base_str = share.Dir();
+    local get_fn = ashita.fs.get_directory or ashita.fs.get_dir;
+    if (get_fn == nil) then return 0; end
+    for _, args_arr in ipairs({ { base_str }, { base_str, '.*' }, { base_str, '.*settings\\.lua$', true } }) do
+        local ok_bool, list_arr = pcall(get_fn, unpack(args_arr));
+        if (ok_bool and type(list_arr) == 'table') then
+            for _, entry_str in pairs(list_arr) do
+                if (type(entry_str) == 'string') then
+                    local name_str = entry_str:match('([^\\/]+)[\\/]settings%.lua$') or entry_str:match('^([^\\/]+)[\\/]*$');
+                    if (name_str ~= nil) then names_hash[name_str] = true; end
+                end
+            end
+        end
+    end
+    local count_int = 0;
+    for name_str in pairs(names_hash) do
+        local path_str = base_str .. name_str .. '\\settings.lua';
+        if (name_str ~= current_str and not share.data.migrated[name_str] and ashita.fs.exists(path_str)) then
+            local ok_bool, other_hash = pcall(dofile, path_str);
+            if (ok_bool and type(other_hash) == 'table') then
+                count_int = count_int + share.Absorb(other_hash.zones, other_hash.guides_added, other_hash.guides_version);
+                share.data.migrated[name_str] = true;
+            end
+        end
+    end
+    return count_int;
+end
+
+-- On load and on a character change: the shared notes plus this character's own.
+-- The first time, this character's old notes (and every other character's) become shared.
+function share.LoadAll()
+    local disk_hash = share.ReadDisk() or { };
+    share.data = {
+        next_id        = math.max(tonumber(disk_hash.next_id) or 1, tonumber(config_hash.next_id) or 1),
+        guides_added   = disk_hash.guides_added or { },
+        guides_version = disk_hash.guides_version or { },
+        migrated       = disk_hash.migrated or { },
+    };
+    share.rev = share.ReadRev();
+    share.body = nil;
+    share.known = { };
+    state_hash.zones = T{ };
+    for zone_str, notes_hash in pairs(disk_hash.zones or { }) do
+        state_hash.zones[zone_str] = T{ };
+        for id_str, note_hash in pairs(notes_hash) do
+            note_hash.char = nil;
+            state_hash.zones[zone_str][id_str] = T(note_hash);
+            share.known[zone_str .. ':' .. id_str] = true;
+        end
+    end
+
+    -- This character's own notes (ids made unique against the shared ones).
+    for zone_str, notes_hash in pairs(config_hash.zones or { }) do
+        for id_str, note_hash in pairs(notes_hash) do
+            if (type(note_hash) == 'table' and note_hash.char) then
+                state_hash.zones[zone_str] = state_hash.zones[zone_str] or T{ };
+                local new_id_str = id_str;
+                if (state_hash.zones[zone_str][new_id_str] ~= nil or tonumber(id_str) == nil) then
+                    new_id_str = share.NewId();
+                else
+                    share.data.next_id = math.max(share.data.next_id, tonumber(id_str) + 1);
+                end
+                state_hash.zones[zone_str][new_id_str] = note_hash;
+            end
+        end
+    end
+
+    local folder_str = share.Folder();
+    local moved_int = 0;
+    if (not config_hash.shared_moved) then
+        if (not share.data.migrated[folder_str]) then
+            moved_int = share.Absorb(config_hash.zones, config_hash.guides_added, config_hash.guides_version);
+        end
+        share.data.migrated[folder_str] = true;
+        config_hash.shared_moved = true;
+    end
+    moved_int = moved_int + share.ScanOthers(folder_str);
+    share.loaded = true;
+    if (moved_int > 0) then
+        Log(('%d of your notes are now shared by all your characters.'):fmt(moved_int));
+    end
+    share.Sync();
+    settings.save();
+end
+
+-- Every few seconds: if another game window saved the shared notes, load its changes.
+function share.Tick()
+    if (share.loaded ~= true) then return; end
+    local now_num = os.clock();
+    if (now_num - share.check_at < 3) then return; end
+    share.check_at = now_num;
+    local disk_rev = share.ReadRev();
+    if (disk_rev == nil or disk_rev == share.rev) then return; end
+    if (state_hash.dirty_bool or imgui.IsMouseDown(0)) then return; end
+    local disk_hash = share.ReadDisk();
+    if (disk_hash == nil) then return; end
+    -- Shared notes: as the file has them. This character's own notes stay.
+    local zones_hash = T{ };
+    for zone_str, notes_hash in pairs(state_hash.zones) do
+        for id_str, note_hash in pairs(notes_hash) do
+            if (note_hash.char) then
+                zones_hash[zone_str] = zones_hash[zone_str] or T{ };
+                zones_hash[zone_str][id_str] = note_hash;
+            end
+        end
+    end
+    for zone_str, notes_hash in pairs(disk_hash.zones or { }) do
+        for id_str, note_hash in pairs(notes_hash) do
+            zones_hash[zone_str] = zones_hash[zone_str] or T{ };
+            if (zones_hash[zone_str][id_str] == nil) then
+                note_hash.char = nil;
+                zones_hash[zone_str][id_str] = T(note_hash);
+            end
+        end
+    end
+    state_hash.zones = zones_hash;
+    share.data.next_id = math.max(share.data.next_id, tonumber(disk_hash.next_id) or 1);
+    share.data.guides_added = disk_hash.guides_added or share.data.guides_added;
+    share.data.guides_version = disk_hash.guides_version or share.data.guides_version;
+    for name_str, v in pairs(disk_hash.migrated or { }) do share.data.migrated[name_str] = v; end
+    share.rev = disk_rev;
+    share.body, share.known = share.Build();
+end
+
+-- Makes a note (and the rest of its recorded path, if any) shared or for this character only.
+function share.SetCharOnly(zone_str, id_str, char_bool)
+    local notes_hash = state_hash.zones[zone_str];
+    if (notes_hash == nil or notes_hash[id_str] == nil) then return; end
+    local group_str = notes_hash[id_str].group;
+    for other_id_str, note_hash in pairs(notes_hash) do
+        if (other_id_str == id_str or (group_str ~= nil and note_hash.group == group_str)) then
+            note_hash.char = char_bool or nil;
+        end
+    end
+end
+
+end
+
 local function Save()
+    state_hash.share.Sync();
     settings.save();
     state_hash.dirty_bool = false;
 end
@@ -1427,7 +1819,7 @@ end
 local function GetTargetInfo(zone_str)
     local t = state_hash.target_hash;
     if (t == nil or t.zone_str ~= zone_str) then return nil; end
-    local note_hash = (config_hash.zones[zone_str] or { })[t.id_str];
+    local note_hash = (state_hash.zones[zone_str] or { })[t.id_str];
     if (note_hash == nil) then state_hash.target_hash = nil; return nil; end
     if (GetZone() ~= zone_str) then return nil; end
     local me_hash = GetPeople(zone_str, true)[1];
@@ -1809,7 +2201,7 @@ end
 -- Core Logic
 ---------------------------------------------------------------------------
 local function GetNotes(zone_str)
-    return config_hash.zones[zone_str] or T{ };
+    return state_hash.zones[zone_str] or T{ };
 end
 
 local function GetSortedIds(notes_hash)
@@ -1822,7 +2214,7 @@ end
 -- Every zone that has at least one note, sorted by name.
 local function GetNotedZones()
     local zones_arr = { };
-    for zone_str, notes_hash in pairs(config_hash.zones) do
+    for zone_str, notes_hash in pairs(state_hash.zones) do
         if (next(notes_hash) ~= nil) then
             table.insert(zones_arr, {
                 zone_str  = zone_str,
@@ -1847,7 +2239,7 @@ local function MigrateNotes()
     local pic_y = (screen_h - pic_size) / 2 + (config_hash.map_y or 0);
     local changed_bool = false;
 
-    for _, notes_hash in pairs(config_hash.zones) do
+    for _, notes_hash in pairs(state_hash.zones) do
         for _, note_hash in pairs(notes_hash) do
             if (note_hash.mx == nil or note_hash.my == nil) then
                 note_hash.mx = Clamp(((note_hash.x or 0) - pic_x) / pic_size, 0, 1);
@@ -1901,18 +2293,19 @@ local function AddNote(text_str, zone_str, floor_int, mx_num, my_num)
         floor_int = (state_hash.viewer_zone_str == zone_str) and state_hash.viewer_floor_int or 1;
     end
 
-    config_hash.zones[zone_str] = config_hash.zones[zone_str] or T{ };
+    state_hash.zones[zone_str] = state_hash.zones[zone_str] or T{ };
 
-    local id_str     = tostring(config_hash.next_id);
-    local offset_num = (config_hash.next_id % 8) * 0.03;
-    config_hash.next_id = config_hash.next_id + 1;
-    config_hash.zones[zone_str][id_str] = T{
+    local id_str     = tostring(state_hash.share.data.next_id);
+    local offset_num = (state_hash.share.data.next_id % 8) * 0.03;
+    state_hash.share.data.next_id = state_hash.share.data.next_id + 1;
+    state_hash.zones[zone_str][id_str] = T{
         text  = text_str or 'New note',
         mx    = mx_num or (0.4 + offset_num),
         my    = my_num or (0.4 + offset_num),
         floor = floor_int,
         shown = true,       -- a new note starts open so you can see where it went
         size  = 0,          -- 0 = use the global size
+        char  = config_hash.new_char or nil,   -- true = this character only
     };
     Save();
 
@@ -1921,8 +2314,8 @@ local function AddNote(text_str, zone_str, floor_int, mx_num, my_num)
 end
 
 local function DeleteNote(zone_str, id_str)
-    if (config_hash.zones[zone_str] == nil) then return; end
-    config_hash.zones[zone_str][id_str] = nil;
+    if (state_hash.zones[zone_str] == nil) then return; end
+    state_hash.zones[zone_str][id_str] = nil;
     local edit_hash = state_hash.edit_hash;
     if (edit_hash ~= nil and edit_hash.zone_str == zone_str and edit_hash.id_str == id_str) then
         state_hash.edit_hash = nil;
@@ -1967,7 +2360,7 @@ end
 
 local function CountGuideNotes(key_str)
     local count_int = 0;
-    for _, notes_hash in pairs(config_hash.zones) do
+    for _, notes_hash in pairs(state_hash.zones) do
         for _, note_hash in pairs(notes_hash) do
             if (note_hash.guide == key_str) then count_int = count_int + 1; end
         end
@@ -1978,7 +2371,7 @@ end
 -- Removes every note from one set. Your own notes are never touched.
 local function RemoveGuide(key_str)
     local count_int = 0;
-    for _, notes_hash in pairs(config_hash.zones) do
+    for _, notes_hash in pairs(state_hash.zones) do
         for id_str, note_hash in pairs(notes_hash) do
             if (note_hash.guide == key_str) then
                 notes_hash[id_str] = nil;
@@ -1986,7 +2379,7 @@ local function RemoveGuide(key_str)
             end
         end
     end
-    config_hash.guides_added[key_str] = false;      -- don't add it back on its own
+    state_hash.share.data.guides_added[key_str] = false;      -- don't add it back on its own
     state_hash.edit_hash = nil;
     Save();
     return count_int;
@@ -2000,7 +2393,7 @@ local function AddGuide(key_str)
     local count_int = 0;
     for _, item_hash in ipairs(guide_hash.notes) do
         local zone_str = tostring(item_hash.zone);
-        config_hash.zones[zone_str] = config_hash.zones[zone_str] or T{ };
+        state_hash.zones[zone_str] = state_hash.zones[zone_str] or T{ };
         local note_hash = T{
             text  = item_hash.text or '',
             mx    = item_hash.mx or 0.5,
@@ -2016,12 +2409,12 @@ local function AddGuide(key_str)
             note_hash.pending = true;
         end
         note_hash.npc = item_hash.npc;      -- game NPC id, for spots that can be followed live
-        config_hash.zones[zone_str][tostring(config_hash.next_id)] = note_hash;
-        config_hash.next_id = config_hash.next_id + 1;
+        state_hash.zones[zone_str][tostring(state_hash.share.data.next_id)] = note_hash;
+        state_hash.share.data.next_id = state_hash.share.data.next_id + 1;
         count_int = count_int + 1;
     end
-    config_hash.guides_added[key_str] = true;
-    config_hash.guides_version[key_str] = guide_hash.version or 1;
+    state_hash.share.data.guides_added[key_str] = true;
+    state_hash.share.data.guides_version[key_str] = guide_hash.version or 1;
     Save();
     return count_int;
 end
@@ -2031,10 +2424,10 @@ local function AddNewGuides()
     for _, key_str in ipairs(guide_order_arr) do
         local guide_hash = GetGuides()[key_str];
         if (guide_hash ~= nil) then
-            if (config_hash.guides_added[key_str] == nil) then
+            if (state_hash.share.data.guides_added[key_str] == nil) then
                 local count_int = AddGuide(key_str);
                 Log(('Added %d %s notes from the wiki. Remove them in the notes manager (/mn).'):fmt(count_int, GetGuideName(key_str)));
-            elseif (config_hash.guides_added[key_str] == true and (config_hash.guides_version[key_str] or 1) < (guide_hash.version or 1)) then
+            elseif (state_hash.share.data.guides_added[key_str] == true and (state_hash.share.data.guides_version[key_str] or 1) < (guide_hash.version or 1)) then
                 local count_int = AddGuide(key_str);
                 Log(('Updated the %d %s notes from the wiki.'):fmt(count_int, GetGuideName(key_str)));
             end
@@ -2058,13 +2451,13 @@ end
 -- you: if it has moved, the note takes its new spot and is placed again.
 local track_last_num = 0;
 local function TrackNpcNotes(zone_str)
-    if (zone_str == nil or config_hash.zones[zone_str] == nil) then return; end
+    if (zone_str == nil or state_hash.zones[zone_str] == nil) then return; end
     local now_num = os.clock();
     if (now_num - track_last_num < 2) then return; end
     track_last_num = now_num;
     pcall(function ()
         local entity = AshitaCore:GetMemoryManager():GetEntity();
-        for _, note_hash in pairs(config_hash.zones[zone_str]) do
+        for _, note_hash in pairs(state_hash.zones[zone_str]) do
             if (note_hash.npc ~= nil) then
                 local index_int = note_hash.npc % 4096;
                 if (entity:GetServerId(index_int) == note_hash.npc and bit.band(entity:GetRenderFlags0(index_int) or 0, 0x200) ~= 0) then
@@ -2083,7 +2476,7 @@ local function TrackNpcNotes(zone_str)
 end
 
 local function PlacePendingNotes(zone_str)
-    if (zone_str == nil or config_hash.zones[zone_str] == nil) then return; end
+    if (zone_str == nil or state_hash.zones[zone_str] == nil) then return; end
     local now_num = os.clock();
     state_hash.placed_at_hash = state_hash.placed_at_hash or { };
     if (now_num - (state_hash.placed_at_hash[zone_str] or -10) < 1) then return; end
@@ -2098,7 +2491,7 @@ local function PlacePendingNotes(zone_str)
         if (calib_hash.pics[n] == nil) then all_known_bool = false; end
     end
 
-    for _, note_hash in pairs(config_hash.zones[zone_str]) do
+    for _, note_hash in pairs(state_hash.zones[zone_str]) do
         if (note_hash.pending and note_hash.wx ~= nil) then
             local pic_int = nil;
             if (files_int == 1) then
@@ -2157,7 +2550,7 @@ local function BackupAndClearMine()
     local lines_arr = { '-- mapnotes backup of your own notes, ' .. os.date('%Y-%m-%d %H:%M:%S'),
                         '-- Bring them back with /mn restoremine', 'return {' };
     local count_int = 0;
-    for zone_str, notes_hash in pairs(config_hash.zones) do
+    for zone_str, notes_hash in pairs(state_hash.zones) do
         for id_str, note_hash in pairs(notes_hash) do
             if (note_hash.guide == nil) then
                 table.insert(lines_arr, ('    { zone = %q, text = %q, mx = %.5f, my = %.5f, floor = %d, shown = %s, size = %d },'):fmt(
@@ -2184,7 +2577,7 @@ local function BackupAndClearMine()
     file:write(table.concat(lines_arr, '\n') .. '\n');
     file:close();
 
-    for _, notes_hash in pairs(config_hash.zones) do
+    for _, notes_hash in pairs(state_hash.zones) do
         for id_str, note_hash in pairs(notes_hash) do
             if (note_hash.guide == nil) then notes_hash[id_str] = nil; end
         end
@@ -2203,12 +2596,12 @@ local function RestoreMine()
     local ok_bool, list_arr = pcall(dofile, path_str);
     if (not ok_bool or type(list_arr) ~= 'table') then Log('Could not read ' .. path_str); return; end
     for _, item_hash in ipairs(list_arr) do
-        config_hash.zones[item_hash.zone] = config_hash.zones[item_hash.zone] or T{ };
-        config_hash.zones[item_hash.zone][tostring(config_hash.next_id)] = T{
+        state_hash.zones[item_hash.zone] = state_hash.zones[item_hash.zone] or T{ };
+        state_hash.zones[item_hash.zone][tostring(state_hash.share.data.next_id)] = T{
             text = item_hash.text, mx = item_hash.mx, my = item_hash.my, floor = item_hash.floor,
             shown = item_hash.shown, size = item_hash.size,
         };
-        config_hash.next_id = config_hash.next_id + 1;
+        state_hash.share.data.next_id = state_hash.share.data.next_id + 1;
     end
     Save();
     Log(('Restored %d notes from %s'):fmt(#list_arr, path_str));
@@ -2335,12 +2728,12 @@ local function RecSave(keep_bool)
     local details_str = (rec_hash.details_arr[1]:gsub('^%s+', ''):gsub('%s+$', ''));
     if (name_str == '') then name_str = 'Recorded path'; end
     if (rec_hash.part_int > 1) then name_str = ('%s (part %d)'):fmt(name_str, rec_hash.part_int); end
-    local group_str = 'r' .. tostring(config_hash.next_id);
-    config_hash.zones[zone_str] = config_hash.zones[zone_str] or T{ };
+    local group_str = 'r' .. tostring(state_hash.share.data.next_id);
+    state_hash.zones[zone_str] = state_hash.zones[zone_str] or T{ };
 
     local function NewId()
-        local id_str = tostring(config_hash.next_id);
-        config_hash.next_id = config_hash.next_id + 1;
+        local id_str = tostring(state_hash.share.data.next_id);
+        state_hash.share.data.next_id = state_hash.share.data.next_id + 1;
         return id_str;
     end
 
@@ -2352,25 +2745,27 @@ local function RecSave(keep_bool)
     end
     local main_id_str = NewId();
     local text_str = name_str .. (details_str ~= '' and ('\n' .. details_str) or '');
-    config_hash.zones[zone_str][main_id_str] = T{
+    state_hash.zones[zone_str][main_id_str] = T{
         text  = text_str:sub(1, max_text_int),
         mx    = start_hash.mx, my = start_hash.my, floor = start_hash.floor,
         shown = false, size = 0,
         color = rec_hash.color_str,
         group = group_str,
         path  = (#path_arr > 1) and path_arr or nil,
+        char  = config_hash.new_char or nil,
     };
     -- One pin per mark: what to talk to or use.
     for i, mark in ipairs(rec_hash.marks_arr) do
         local label_str = (mark.label_arr[1]:gsub('^%s+', ''):gsub('%s+$', ''));
         if (label_str == '') then label_str = 'Interact here'; end
-        config_hash.zones[zone_str][NewId()] = T{
+        state_hash.zones[zone_str][NewId()] = T{
             text  = ('%d. %s\n(%s)'):fmt(i, label_str, name_str):sub(1, max_text_int),
             mx    = mark.mx, my = mark.my, floor = mark.floor,
             shown = true, size = 0,
             color = rec_cfg.mark_color,
             group = group_str,
             mark  = true,
+            char  = config_hash.new_char or nil,
         };
     end
     Save();
@@ -2621,6 +3016,17 @@ local function DrawEditor()
             state_hash.dirty_bool = true;
         end
 
+        -- Shared with all your characters, or kept for this one only.
+        local char_arr = { note_hash.char == true };
+        if (imgui.Checkbox('Only this character', char_arr)) then
+            state_hash.share.SetCharOnly(edit_hash.zone_str, edit_hash.id_str, char_arr[1]);
+            state_hash.dirty_bool = true;
+        end
+        if (imgui.IsItemHovered()) then
+            imgui.SetTooltip('Off: every character you play sees this note.\nOn: only the character you are on now sees it.'
+                .. (note_hash.group ~= nil and '\nApplies to the whole recorded path.' or ''));
+        end
+
         -- Zones with several maps: pick which one the pin is on.
         local floors_int = #FindMapFiles(edit_hash.zone_str);
         if (floors_int > 1) then
@@ -2735,7 +3141,7 @@ local function DrawViewerZonePicker(zone_str)
         end
         Offer(current_str);
         for _, z_str in ipairs(GetMapZones()) do Offer(z_str); end
-        for z_str, notes_hash in pairs(config_hash.zones) do
+        for z_str, notes_hash in pairs(state_hash.zones) do
             if (next(notes_hash) ~= nil) then Offer(z_str); end
         end
         table.sort(list_arr, function (a, b)
@@ -4053,7 +4459,7 @@ local function DrawSearchWindow()
         local query_str = (state_hash.search_text_arr[1] or ''):lower();
         local kind_str  = state_hash.search_kind_str;
         local results_arr = { };
-        for zone_str, notes_hash in pairs(config_hash.zones) do
+        for zone_str, notes_hash in pairs(state_hash.zones) do
             if (not state_hash.search_here_bool[1] or zone_str == here_zone_str) then
                 local zone_name_str = GetZoneName(zone_str);
                 for id_str, note_hash in pairs(notes_hash) do
@@ -4271,6 +4677,15 @@ local function DrawManager()
             Save();
         end
 
+        local newchar_arr = { config_hash.new_char == true };
+        if (imgui.Checkbox('New notes are for this character only', newchar_arr)) then
+            config_hash.new_char = newchar_arr[1];
+            Save();
+        end
+        if (imgui.IsItemHovered()) then
+            imgui.SetTooltip('Off (normal): new notes are shared by all your characters.\nOn: new notes and recorded paths stay with this character.\nChange any note later with "Only this character" in its editor (/mn charonly).');
+        end
+
         local size_arr = { config_hash.font_size };
         if (imgui.SliderInt('Text size', size_arr, min_size_int, max_size_int)) then
             config_hash.font_size = Clamp(size_arr[1], min_size_int, max_size_int);
@@ -4350,6 +4765,7 @@ local function DrawManager()
                 local text_str = (note_hash.text:gsub('%s+', ' '):sub(1, 40));
                 if (text_str == '') then text_str = '(empty)'; end
                 if (note_hash.pending and not note_hash.guess) then text_str = text_str .. '  (placed when you visit)'; end
+                if (note_hash.char) then text_str = text_str .. '  (this character)'; end
                 local view_bool = imgui.Selectable(text_str .. '##mapnotes_goto_' .. id_str, IsHighlighted(zone_str, id_str));
                 if (imgui.IsItemHovered()) then imgui.SetTooltip('Click to find this note on its map'); end
 
@@ -4386,6 +4802,7 @@ local function ShowHelp()
     Log('/mn                - open or close the notes manager');
     Log('/mn map            - open or close the map for this zone (the game\'s /map does too)');
     Log('/mn mini           - turn the minimap on or off (it stays open; Full / Mini switch between them)');
+    Log('/mn charonly       - new notes: shared by all your characters (normal) or this character only');
     Log('/mn add [text]     - add a note in this zone');
     Log('/mn rec            - record your path as a note (also the Record path button); a dot every 2 s while you move');
     Log('   /mn rec mark [what to do] - mark your target (NPC, door, ???) or your spot   /mn rec undo - remove the last mark');
@@ -4416,18 +4833,25 @@ end
 ---------------------------------------------------------------------------
 -- Entry Point
 ---------------------------------------------------------------------------
+-- Notes are shared by all characters (ClearMineOnce, a one-time cleanup from v2.11, no longer runs).
+do
+    local ok_bool, err = pcall(state_hash.share.LoadAll);
+    if (not ok_bool) then Log('Could not load the shared notes: ' .. tostring(err)); end
+end
 MigrateNotes();
-ClearMineOnce();
 AddNewGuides();
 
 settings.register('settings', 'settings_update', function (new_hash)
     if (new_hash ~= nil) then
+        -- The last character's shared notes are written before switching.
+        pcall(state_hash.share.Write);
         config_hash = new_hash;
         state_hash.view_zone_str = nil;
         state_hash.edit_hash = nil;
         state_hash.dirty_bool = false;
+        local ok_bool, err = pcall(state_hash.share.LoadAll);
+        if (not ok_bool) then Log('Could not load the shared notes: ' .. tostring(err)); end
         MigrateNotes();
-        ClearMineOnce();
         AddNewGuides();
     end
 end);
@@ -4461,6 +4885,11 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         else
             ShowZoneMap(GetZone());
         end
+    elseif (action_str == 'charonly' or action_str == 'char') then
+        config_hash.new_char = not config_hash.new_char;
+        Save();
+        Log(config_hash.new_char and 'New notes are for this character only. Each note can be changed in its editor.'
+            or 'New notes are shared by all your characters.');
     elseif (action_str == 'mini' or action_str == 'minimap') then
         config_hash.minimap_on = not config_hash.minimap_on;
         Save();
@@ -4688,6 +5117,7 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     NmScan();
     NmTick();
     pcall(RecTick);
+    pcall(state_hash.share.Tick);
     if (not typing_bool) then
         DrawViewer();
         DrawMinimap();
