@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.53';
+addon.version   = '2.54';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -98,7 +98,6 @@ local default_settings_hash = T{
     hide_typing = true,     -- hide Map Notes windows while you type in the game's chat line
     on_top      = true,     -- keep the map window (and note editor) above other windows
     hide_huds   = true,     -- hide XIUI and other text overlays while the map window is open
-    pad_close   = true,     -- Xbox B closes the note editor, then the map window
     show_me     = true,     -- arrow for you on the map
     show_party  = true,     -- dots for party members nearby
     show_alliance = false,  -- dots for alliance members nearby
@@ -4838,13 +4837,6 @@ local function DrawManager()
 
         DrawOnTopOption('manager', false);
 
-        local pad_arr = { config_hash.pad_close == true };
-        if (imgui.Checkbox('Xbox controller: B closes the map', pad_arr)) then
-            config_hash.pad_close = pad_arr[1];
-            Save();
-        end
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('Closes the note editor, then the map window, then the other Map Notes windows.'); end
-
         local me_arr = { config_hash.show_me };
         if (imgui.Checkbox('Show where I am on the map', me_arr)) then
             config_hash.show_me = me_arr[1];
@@ -5186,7 +5178,7 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
     end
 end);
 
--- Escape on the keyboard, or B on an Xbox controller, closes the note editor and
+-- Escape on the keyboard closes the note editor and
 -- then the map window, like the game's own windows. Returns true if the press
 -- should be kept from the game.
 local function CloseTopWindow()
@@ -5252,29 +5244,9 @@ ashita.events.register('key_data', 'mapnotes_key_data_cb', function (e)
     if (CloseTopWindow()) then e.blocked = true; end
 end);
 
--- XInput button 13 is B on Xbox controllers (same numbering tCrossBar uses).
-local xinput_b_int = 13;
-ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
-    -- Buttons listed in pad_used_buttons (none now) don't reach the game while the full map is open.
-    if (e.button ~= xinput_b_int and type(e.button) == 'number' and e.button >= 0 and e.button < 16
-        and bit.band(pos_hash.pad_used_buttons, bit.lshift(1, e.button)) ~= 0 and pos_hash.PadActive()) then
-        e.blocked = true;
-        return;
-    end
-    if (e.button ~= xinput_b_int or not config_hash.pad_close) then return; end
-    if (ChatInputOpen()) then return; end
-    if (e.state ~= 1) then
-        -- Swallow the release too if we swallowed the press.
-        if (state_hash.b_blocked_bool) then e.blocked = true; state_hash.b_blocked_bool = false; end
-        return;
-    end
-    if (CloseTopWindow()) then
-        e.blocked = true;
-        state_hash.b_blocked_bool = true;
-    end
-end);
+-- (The controller's buttons are left alone: on the full map only LT / RT are used, below.)
 
--- The whole controller state, every poll: the full map's sticks and buttons.
+-- The whole controller state, every poll: LT / RT on the full map.
 ashita.events.register('xinput_state', 'mapnotes_xinput_state_cb', function (e)
     local ok_bool, err_str = pcall(pos_hash.PadState, e);
     if (not ok_bool and not pos_hash.pad_err) then

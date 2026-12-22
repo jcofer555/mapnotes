@@ -64,15 +64,13 @@ In the map window:
 | **Window fits map** | The map window wraps around the map and grows or shrinks with it |
 | Typing in the game's chat line | Map Notes windows step aside so the chat shows, and come back when you finish typing (`/mn typing` turns this off) |
 | **100%** | Put the map back to its normal size |
-| **Escape**, or **B** on an Xbox controller | Each press closes one window: the note editor first, then the map, the search window, the party list and the NM timers. B can be turned off in the manager. |
+| **Escape** | Each press closes one window: the note editor first, then the map, the search window, the party list and the NM timers. |
 | Checkboxes under the map buttons | Each kind of pin or dot has a colored checkbox. The pin kinds (**Your notes**, each wiki set such as **EXP camps**, **Coffer spots** or **Clamming points**, and **Recorded paths** with their trail, dots and pins) are shown or hidden **per map**: untick one and it hides on that zone's map only, on both the full map and the minimap. The notes manager (`/mn`) sets them for all maps at once. The dots (**Enemies**, **NPCs**, **Players**, **Party**, **Alliance**) and **Grid above me** apply everywhere |
 | **Style** next to Grid above me | Pick the grid square's text color, text size, height above your arrow, a dark edge around the letters and a dark box behind it. **Reset** puts it back to gold, size 14 |
 
 ### Xbox controller on the full map
 
-While the full map is open, **LT** and **RT** flip to the previous / next map of the zone in zones with more than one map (turn it off with the **Controller** checkbox or `/mn pad`). The triggers don't reach the game while the full map is open; every other button and both sticks stay with the game as usual.
-
-**B** closing the map is a separate setting (the B checkbox in the manager).
+While the full map is open, **LT** and **RT** flip to the previous / next map of the zone in zones with more than one map (turn it off with the **Controller** checkbox or `/mn pad`). The triggers don't reach the game while the full map is open; every other button (B included) and both sticks stay with the game as usual.
 
 Your own pins are red when the note is hidden and blue when it's shown. Wiki pins have a color per set: EXP camps green, cure burn camps cyan, BST burn camps purple, BST solo camps pink, coffer spots orange and clamming points brown. They keep their color and get a white ring when the note is open. Wiki pins can't be dragged, so they stay where the wiki puts them. Any pin turns gold for a few seconds after you pick it. A legend under the map buttons shows which is which.
 
@@ -96,7 +94,7 @@ A small map that can stay open all the time. It's on by default and shows the zo
 
 The zone name and your grid square (like `J-6`) sit on their own line under the buttons and shrink to fit however narrow the minimap is. The minimap hides itself where there is no map: inside your Mog House, in cloisters and other small areas with no map picture. It comes back when you leave.
 
-It shows the same kinds of pins, your arrow, dots and the line to a selected note as the full map. Its **Dots** menu is its own: what you turn on or off there only changes the minimap, and the checkboxes under the full map's buttons only change the full map. The minimap also stays up while you type in the chat line. Closing the full map any other way (its close box, Escape, B, or closing the game's map) also brings the minimap back. Escape and B never close the minimap.
+It shows the same kinds of pins, your arrow, dots and the line to a selected note as the full map. Its **Dots** menu is its own: what you turn on or off there only changes the minimap, and the checkboxes under the full map's buttons only change the full map. The minimap also stays up while you type in the chat line. Closing the full map any other way (its close box, Escape, or closing the game's map) also brings the minimap back. Escape never closes the minimap.
 
 ## You and your party on the map
 
