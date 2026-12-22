@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.41';
+addon.version   = '2.42';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -117,6 +117,7 @@ local default_settings_hash = T{
     minimap_h   = 250,
     minimap_x   = nil,
     minimap_y   = nil,
+    minimap_lock = true,    -- the minimap keeps its size; unlock it (Dots menu) to resize
     show_mobs   = true,     -- red dots for enemies near you (on both maps)
     show_npcs   = true,     -- purple dots for NPCs near you
     show_pcs    = true,     -- white dots for other players near you
@@ -4270,7 +4271,9 @@ local function DrawMinimap()
     local full_bool, close_bool, open_id_str = false, false, nil;
     local zoom_num = Clamp(config_hash.minimap_zoom or 150, minimap_zoom_min, minimap_zoom_max);
 
-    imgui.SetNextWindowSize({ config_hash.minimap_w or 230, config_hash.minimap_h or 250 }, ImGuiCond_Appearing);
+    -- Locked (the default): the size you set is kept every frame and the edges can't be dragged.
+    local lock_bool = config_hash.minimap_lock ~= false;
+    imgui.SetNextWindowSize({ config_hash.minimap_w or 230, config_hash.minimap_h or 250 }, lock_bool and ImGuiCond_Always or ImGuiCond_Appearing);
     if (config_hash.minimap_x ~= nil and config_hash.minimap_y ~= nil) then
         imgui.SetNextWindowPos({ config_hash.minimap_x, config_hash.minimap_y }, ImGuiCond_Appearing);
     end
@@ -4279,7 +4282,14 @@ local function DrawMinimap()
     end
     BeforeWindow('minimap');
     state_hash.minimap_open_arr[1] = true;
-    if (imgui.Begin('Minimap##mapnotes_minimap', state_hash.minimap_open_arr, minimap_flags_int)) then
+    -- A thin frame: little padding and no border around the map.
+    local styles_int = 0;
+    if (ImGuiStyleVar_WindowPadding ~= nil) then imgui.PushStyleVar(ImGuiStyleVar_WindowPadding, { 3, 3 }); styles_int = styles_int + 1; end
+    if (ImGuiStyleVar_WindowBorderSize ~= nil) then imgui.PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0); styles_int = styles_int + 1; end
+    if (ImGuiStyleVar_ItemSpacing ~= nil) then imgui.PushStyleVar(ImGuiStyleVar_ItemSpacing, { 3, 2 }); styles_int = styles_int + 1; end
+    local mini_flags_int = minimap_flags_int;
+    if (lock_bool and ImGuiWindowFlags_NoResize ~= nil) then mini_flags_int = bit.bor(mini_flags_int, ImGuiWindowFlags_NoResize); end
+    if (imgui.Begin('Minimap##mapnotes_minimap', state_hash.minimap_open_arr, mini_flags_int)) then
         KeepOnScreen('minimap');
         -- Remember where it is and how big, for next time.
         local win_x, win_y = GetPair(imgui.GetWindowPos());
@@ -4288,7 +4298,7 @@ local function DrawMinimap()
             config_hash.minimap_x, config_hash.minimap_y = win_x, win_y;
             state_hash.dirty_bool = true;
         end
-        if (win_w ~= nil and (win_w ~= config_hash.minimap_w or win_h ~= config_hash.minimap_h)) then
+        if (not lock_bool and win_w ~= nil and (win_w ~= config_hash.minimap_w or win_h ~= config_hash.minimap_h)) then
             config_hash.minimap_w, config_hash.minimap_h = win_w, win_h;
             state_hash.dirty_bool = true;
         end
@@ -4315,6 +4325,13 @@ local function DrawMinimap()
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Choose what shows: enemies, NPCs, players, party, recorded paths,\nyour grid square above your arrow...'); end
         if (ComboOpened(imgui.BeginPopup('##mapnotes_mini_dots_menu'))) then
             pos_hash.DrawDotToggles('mini', false, zone_str);
+            imgui.Separator();
+            local lock_arr = { lock_bool };
+            if (imgui.Checkbox('Lock minimap size##mapnotes_mini_lock', lock_arr)) then
+                config_hash.minimap_lock = lock_arr[1];
+                state_hash.dirty_bool = true;
+            end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('On: the minimap keeps its size.\nOff: drag its edge or corner to resize it, then lock it again.'); end
             imgui.EndPopup();
         end
         imgui.SameLine(0, 3);
@@ -4343,7 +4360,8 @@ local function DrawMinimap()
         if (scaled_bool) then imgui.SetWindowFontScale(1); end
         if (imgui.IsItemHovered()) then imgui.SetTooltip(('%s (%s)'):fmt(name_str, grid_str)); end
 
-        local border_arg = ImGuiChildFlags_Borders or ImGuiChildFlags_Border or true;
+        -- No border around the map itself (older builds take a bool, newer ones flags).
+        local border_arg = (ImGuiChildFlags_Borders ~= nil or ImGuiChildFlags_Border ~= nil) and 0 or false;
         if (imgui.BeginChild('##mapnotes_minicanvas', { 0, 0 }, border_arg, minicanvas_flags_int)) then
             local view_x, view_y = GetPair(imgui.GetCursorScreenPos());
             local view_w, view_h = GetPair(imgui.GetContentRegionAvail());
@@ -4408,6 +4426,7 @@ local function DrawMinimap()
         imgui.EndChild();
     end
     imgui.End();
+    if (styles_int > 0) then imgui.PopStyleVar(styles_int); end
 
     zoom_num = Clamp(math.floor(zoom_num + 0.5), minimap_zoom_min, minimap_zoom_max);
     if (zoom_num ~= config_hash.minimap_zoom) then
