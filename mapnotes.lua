@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.48';
+addon.version   = '2.49';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -129,6 +129,7 @@ local default_settings_hash = T{
     -- The minimap's own choices, separate from the full map's.
     mini_show_mobs = true, mini_show_npcs = true, mini_show_pcs = true,
     mini_show_party = true, mini_show_alliance = false, mini_grid_on_me = true,
+    target_line = true, mini_target_line = true,    -- a walking line from you to what you target
     mini_zone_kinds = T{ },
     ping_on_open = true,    -- party/alliance dots ping for a few seconds when the full map opens
     grid_on_me  = true,     -- your grid square (like J-6) shown above your marker
@@ -1675,6 +1676,7 @@ function pos_hash.DrawDotToggles(id_str, flow_bool, zone_str)
     g, s = Flag('show_pcs');          Add('Players', pos_hash.ent_colors.pc, g, s, 'Other players near you (not in your party).');
     g, s = Flag('show_party');        Add('Party', pos_hash.ent_colors.pc, g, s, 'Party members: blue dots for players, green for Trusts.');
     g, s = Flag('show_alliance');     Add('Alliance', pos_hash.ent_colors.pc, g, s);
+    g, s = Flag('target_line');       Add('Line to target', pos_hash.target_route_color, g, s, 'When you target something, a yellow dashed line shows the way to walk to it.');
     g, s = Flag('grid_on_me');        Add('Grid above me', pos_hash.GridColor(), g, s, 'Show your grid square (like J-6) above your arrow.').style = true;
     if (pos_hash.ctx ~= 'mini') then
         g, s = Flag('ping_on_open');  Add('Ping party on open', pos_hash.ent_colors.pc, g, s, 'When the full map opens, party and alliance dots ping for a few seconds\n(only those whose dots are turned on).');
@@ -2102,9 +2104,10 @@ end
 local function GetRoute(zone_str, info)
     local nav = LoadNav(zone_str);
     if (nav == nil or info.wx == nil) then return nil; end
-    local t = state_hash.target_hash;
+    -- info.key: a route to something other than the selected note (your target), kept apart.
+    local t = info.key ~= nil and { id_str = info.key } or state_hash.target_hash;
     local me = info.me;
-    local r = route_hash;
+    local r = info.key ~= nil and pos_hash.target_route or route_hash;
     if (r ~= nil and r.zone_str == zone_str and r.id_str == t.id_str and r.note_mx == info.note.mx and r.note_my == info.note.my
         and math.abs(r.me_x - me.x) < 3 and math.abs(r.me_y - me.y) < 3 and math.abs(r.me_z - me.z) < 3) then
         return r.points;
@@ -2114,7 +2117,7 @@ local function GetRoute(zone_str, info)
     end
     local route = { zone_str = zone_str, id_str = t.id_str, note_mx = info.note.mx, note_my = info.note.my,
                     me_x = me.x, me_y = me.y, me_z = me.z, at = os.clock() };
-    route_hash = route;
+    if (info.key ~= nil) then pos_hash.target_route = route; else route_hash = route; end
     local multi_bool = #FindMapFiles(zone_str) > 1;
     local b_int = NavNearest(nav, info.wx, info.wy, info.note.wz, nil, multi_bool and info.pic or nil, zone_str);
     if (b_int == nil) then return nil; end
@@ -2280,6 +2283,53 @@ local function DrawTargetLine(zone_str, floor_int, origin_x, origin_y, side_num)
     if (t_ghost_bool) then
         DrawRingLabel(draw_list, bx, by, info.pic and ('note (map %d)'):fmt(info.pic) or 'note (map not known yet)', color_int, edge_int);
     end
+end
+
+-- A line from you to what you're targeting, along walkable paths like the line to a note
+-- (or straight when there's no walk graph). Turned on or off per map ("Line to target").
+pos_hash.target_route_color = { 1.00, 0.85, 0.20, 1.0 };
+function pos_hash.DrawTargetRoute(zone_str, floor_int, origin_x, origin_y, side_num)
+    if (not pos_hash.Opt('target_line') or GetZone() ~= zone_str) then return; end
+    local idx = AshitaCore:GetMemoryManager():GetTarget():GetTargetIndex(0);
+    if (idx == nil or idx <= 0) then return; end
+    local entity = AshitaCore:GetMemoryManager():GetEntity();
+    if (bit.band(entity:GetRenderFlags0(idx) or 0, 0x200) == 0) then return; end
+    local me = GetPeople(zone_str, true)[1];
+    if (me == nil or me.kind ~= 'me') then return; end
+    if (idx == AshitaCore:GetMemoryManager():GetParty():GetMemberTargetIndex(0)) then return; end
+    local wx, wy, wz = entity:GetLocalPositionX(idx), entity:GetLocalPositionY(idx), entity:GetLocalPositionZ(idx);
+    if (wx == nil or (wx == 0 and wy == 0)) then return; end
+    local draw_list = imgui.GetWindowDrawList();
+    local calib_hash = GetCalibration(zone_str);
+    local multi_bool = #FindMapFiles(zone_str) > 1;
+    local pic_int = 1;
+    if (multi_bool) then
+        local game_floor = GetGameFloor(wx, wy, wz);
+        pic_int = game_floor ~= nil and calib_hash.floor_pic[game_floor] or nil;
+    end
+    local mx_num, my_num = nil, nil;
+    if (pic_int ~= nil) then mx_num, my_num = WorldToMap(calib_hash.pics[pic_int], wx, wy); end
+    -- The target's spot is rounded so a creeping mob doesn't redo the route every frame.
+    local info = {
+        key = 'target' .. idx, me = me, wx = wx, wy = wy, pic = pic_int,
+        my_pic = GetPictureFor('me', zone_str, me.x, me.y, me.z),
+        note = { mx = mx_num and math.floor(mx_num * 200) / 200, my = my_num and math.floor(my_num * 200) / 200, wz = wz },
+    };
+    local color_int = ToColor(pos_hash.target_route_color);
+    local edge_int  = ToColor(target_edge_arr);
+    if (config_hash.walk_route) then
+        local ok_bool, points = pcall(GetRoute, zone_str, info);
+        if (ok_bool and points ~= nil and DrawRoute(zone_str, floor_int, origin_x, origin_y, side_num, points, draw_list, color_int, edge_int)) then
+            return;
+        end
+    end
+    -- Straight line, when both ends are on the map being shown.
+    local edges_arr = calib_hash.pics[floor_int];
+    if (edges_arr == nil or (multi_bool and (pic_int ~= floor_int or info.my_pic ~= floor_int))) then return; end
+    local ax, ay = WorldToMap(edges_arr, me.x, me.y);
+    local bx, by = WorldToMap(edges_arr, wx, wy);
+    if (ax == nil or bx == nil) then return; end
+    DrawDashedPath(draw_list, { { origin_x + ax * side_num, origin_y + ay * side_num }, { origin_x + bx * side_num, origin_y + by * side_num } }, color_int, edge_int);
 end
 
 -- Every zone id with at least one map picture. Looked up once, the first time it is needed.
@@ -4295,6 +4345,7 @@ local function DrawViewer()
 
             -- You, your party and what's around you, over the map but under nothing clickable.
             pcall(DrawTargetLine, zone_str, floor_int, origin_x, origin_y, side_num);
+            pcall(pos_hash.DrawTargetRoute, zone_str, floor_int, origin_x, origin_y, side_num);
             local ok_bool, err_str = pcall(DrawPeople, zone_str, floor_int, origin_x, origin_y, side_num);
             if (not ok_bool and not pos_hash.marker_err) then
                 pos_hash.marker_err = true;
@@ -4496,6 +4547,7 @@ local function DrawMinimap()
                 end
 
                 pcall(DrawTargetLine, zone_str, floor_int, origin_x, origin_y, side_num);
+                pcall(pos_hash.DrawTargetRoute, zone_str, floor_int, origin_x, origin_y, side_num);
                 pcall(DrawPaths, zone_str, floor_int, #files_arr, origin_x, origin_y, side_num);
                 pcall(DrawPeople, zone_str, floor_int, origin_x, origin_y, side_num);
 
@@ -5066,9 +5118,9 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         Save();
         Log('Use this map instead of the game map: ' .. tostring(config_hash.auto_open));
     elseif (action_str == 'me' or action_str == 'party' or action_str == 'alliance' or action_str == 'follow' or action_str == 'far' or action_str == 'route' or action_str == 'typing'
-            or action_str == 'mobs' or action_str == 'npcs' or action_str == 'pcs' or action_str == 'paths' or action_str == 'grid' or action_str == 'pad' or action_str == 'ping') then
+            or action_str == 'mobs' or action_str == 'npcs' or action_str == 'pcs' or action_str == 'paths' or action_str == 'grid' or action_str == 'pad' or action_str == 'ping' or action_str == 'tline') then
         local key_str = (action_str == 'follow' and 'follow_me') or (action_str == 'far' and 'far_party') or (action_str == 'route' and 'walk_route') or (action_str == 'typing' and 'hide_typing')
-                     or (action_str == 'grid' and 'grid_on_me') or (action_str == 'pad' and 'pad_map') or (action_str == 'ping' and 'ping_on_open') or ('show_' .. action_str);
+                     or (action_str == 'grid' and 'grid_on_me') or (action_str == 'pad' and 'pad_map') or (action_str == 'ping' and 'ping_on_open') or (action_str == 'tline' and 'target_line') or ('show_' .. action_str);
         config_hash[key_str] = not config_hash[key_str];
         if (key_str == 'show_paths') then pos_hash.SetKindAll('paths', config_hash.show_paths ~= false); end
         if (config_hash['mini_' .. key_str] ~= nil) then config_hash['mini_' .. key_str] = config_hash[key_str]; end   -- both maps
