@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.43';
+addon.version   = '2.44';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1435,6 +1435,44 @@ function pos_hash.DrawEntities(draw_list, zone_str, floor_int, origin_x, origin_
     return tip_str;
 end
 
+-- Your current target (enemy, NPC, player, party member) gets a pulsing ring with crosshair
+-- ticks around its dot, on both maps, even when that kind of dot is turned off.
+function pos_hash.DrawTarget(draw_list, zone_str, floor_int, origin_x, origin_y, side_num)
+    local target = AshitaCore:GetMemoryManager():GetTarget();
+    local idx = target:GetTargetIndex(0);
+    if (idx == nil or idx <= 0) then return; end
+    local entity = AshitaCore:GetMemoryManager():GetEntity();
+    if (bit.band(entity:GetRenderFlags0(idx) or 0, 0x200) == 0) then return; end
+    local x_num, y_num = entity:GetLocalPositionX(idx), entity:GetLocalPositionY(idx);
+    if (x_num == nil or (x_num == 0 and y_num == 0)) then return; end
+    local calib_hash = GetCalibration(zone_str);
+    if (#FindMapFiles(zone_str) > 1) then
+        local game_floor = GetGameFloor(x_num, y_num, entity:GetLocalPositionZ(idx));
+        if (game_floor == nil or calib_hash.floor_pic[game_floor] ~= floor_int) then return; end
+    end
+    local mx_num, my_num = WorldToMap(calib_hash.pics[floor_int], x_num, y_num);
+    if (mx_num == nil or mx_num < -0.02 or mx_num > 1.02 or my_num < -0.02 or my_num > 1.02) then return; end
+    local cx, cy = origin_x + mx_num * side_num, origin_y + my_num * side_num;
+    -- Its dot, in its own color (drawn even if that kind is hidden).
+    local flags_int = entity:GetSpawnFlags(idx) or 0;
+    local kind_str = (bit.band(flags_int, 0x10) ~= 0 and 'mob') or ((bit.band(flags_int, 0x01) ~= 0 or (idx >= 0x400 and idx < 0x700)) and 'pc') or 'npc';
+    local color_arr = pos_hash.ent_colors[kind_str];
+    local pulse_num = 0.5 + 0.5 * math.sin(os.clock() * 6);
+    local r_num = 6 + pulse_num * 1.5;
+    local dark_int  = ToColor({ 0, 0, 0, 0.85 });
+    local ring_int  = ToColor({ 1.0, 1.0, 1.0, 1.0 });
+    draw_list:AddCircle({ cx, cy }, r_num, dark_int, 20, 3.5);
+    draw_list:AddCircle({ cx, cy }, r_num, ring_int, 20, 1.6);
+    -- Crosshair ticks outside the ring.
+    for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+        local a = { cx + d[1] * (r_num + 1), cy + d[2] * (r_num + 1) };
+        local b = { cx + d[1] * (r_num + 5), cy + d[2] * (r_num + 5) };
+        draw_list:AddLine(a, b, dark_int, 3.5);
+        draw_list:AddLine(a, b, ring_int, 1.6);
+    end
+    draw_list:AddCircleFilled({ cx, cy }, 2.6, ToColor(color_arr), 8);
+end
+
 -- Your spot glides instead of jumping, so following you looks smooth. Big jumps
 -- (another floor, a warp) snap straight there.
 function pos_hash.SmoothMe(zone_str, pic_int, mx_num, my_num)
@@ -1823,6 +1861,8 @@ local function DrawPeople(zone_str, floor_int, origin_x, origin_y, side_num)
             end
         end
     end
+    -- What you're targeting: a ring around its dot.
+    pcall(pos_hash.DrawTarget, draw_list, zone_str, floor_int, origin_x, origin_y, side_num);
     if (tip_str ~= nil and imgui.IsWindowHovered()) then imgui.SetTooltip(tip_str); end
 end
 
