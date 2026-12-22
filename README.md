@@ -17,6 +17,8 @@ Each note is a pin on the zone's map. A note's text stays hidden until you click
 - **Party locations**, with a ping that makes your party easy to spot.
 - **Xbox controller** support on the full map.
 
+![The full map of Valkurm Dunes with EXP camp pins, your position and an open camp note](images/full-map.png)
+
 ## Installation
 
 1. Copy the `mapnotes` folder into your game's `addons` folder, so you have:
@@ -87,6 +89,8 @@ Your own pins are red when the note is hidden and blue when it's shown. Wiki pin
 
 A small map that can stay open all the time. It's on by default and shows the zone you're in, centered on you, on the floor you're on. It follows you as you move and switches zones with you.
 
+![The minimap with the walking line to a camp, enemies in red and EXP camps in green](images/minimap.png)
+
 | Control | What it does |
 | --- | --- |
 | **Full** button (or double-click the minimap) | Switch to the full map window. The minimap hides while the full map is open |
@@ -135,9 +139,13 @@ The first time version 2.8 or later loads, mapnotes adds two sets of ready-made 
 
 Hover over a pin to read the note, or click it to keep it open. To find one, click **Search** in the map window (or **Search notes** in the manager, or type `/mn search [text]`). Pick **Everything**, **My notes** or one of the wiki sets, type part of a note or a zone name (for example `crab`, `Garlaige` or `30-`), and tick **Only** to stay in one zone. Click a result to open its map with that note showing. Each result has **Edit** (opens the editor) and **Remove** (click **Sure?** to confirm), and **Add note** next to **Only** adds a new note in that zone. In the notes manager you can hide each set's pins, **Remove** a set, or **Add** it back.
 
+![Searching every note for crab](images/search.png)
+
 ## NM timers
 
 Type `/mn nm` (or press **NM timers** in the map window) to open the NM Timers window. It covers 254 lottery and timed spawn NMs from the HorizonXI wiki.
+
+![The NM Timers window searched for dunes](images/nm-timers.png)
 
 - **Kills are recorded by themselves.** When an NM or one of its placeholders dies near you, or its defeat message shows up, the time of death (ToD) is saved. When an NM pops near you it shows as **UP**.
 - **Timed NMs** (Argus, Simurgh, Bo'Who Warmonger...) show when the window opens, how long is left in it, and when it is due.
@@ -154,6 +162,8 @@ Times are saved for all your characters in `HorizonXI\Game\config\addons\mapnote
 ## Recording a path
 
 Click **Record path** (in the map window or the manager) or type `/mn rec` to record the way you walk as a note. While it records:
+
+![The Record Path window](images/record-path.png)
 
 - A dot drops every 2 seconds while you move, so the dots trace your path. No dots drop while you stand still.
 - To mark an NPC, door, ??? or anything else to interact with, target it and press **Mark target** (or type `/mn rec mark`). It drops a yellow numbered pin on it, labeled "Talk to / use <name>". You can change the label in the window, for example to "Trade the key". With nothing targeted, it marks your own spot.
@@ -197,6 +207,8 @@ Type `/mn` to open the manager. In it you can:
 - Pick a zone and see its notes in a list. Tick a note's checkbox to show it on the map, so you can show just some of them. Click a note's text to find it on the map, or use **Edit** and **Delete**.
 
 Map Notes windows can't be dragged off the screen. If part of one goes past an edge, it slides back on screen.
+
+![The notes manager](images/manager.png)
 
 ## Editing a note
 
