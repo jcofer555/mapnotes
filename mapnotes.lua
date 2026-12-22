@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.42';
+addon.version   = '2.43';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -126,6 +126,10 @@ local default_settings_hash = T{
     -- zone_kinds[zone_str][kind] = true/false: show or hide a kind of pin on that map only
     -- (kind = 'mine', 'paths' or a wiki set key). Not set = follow the all-maps setting.
     zone_kinds  = T{ },
+    -- The minimap's own choices, separate from the full map's.
+    mini_show_mobs = true, mini_show_npcs = true, mini_show_pcs = true,
+    mini_show_party = true, mini_show_alliance = false, mini_grid_on_me = true,
+    mini_zone_kinds = T{ },
     grid_on_me  = true,     -- your grid square (like J-6) shown above your marker
     grid_color  = 'gold',   -- its text color: gold or one of the pin colors
     grid_size   = 14,       -- its text size
@@ -962,6 +966,18 @@ local pos_hash = {
     marker_err   = false,
 };
 
+-- Which map is being drawn ('full' or 'mini'): each has its own dot and pin choices.
+pos_hash.ctx = 'full';
+function pos_hash.Opt(key_str)
+    local v = nil;
+    if (pos_hash.ctx == 'mini') then v = config_hash['mini_' .. key_str]; end
+    if (v == nil) then v = config_hash[key_str]; end
+    return v;
+end
+function pos_hash.SetOpt(key_str, value)
+    config_hash[(pos_hash.ctx == 'mini') and ('mini_' .. key_str) or key_str] = value;
+end
+
 local function Signed(value_int, bits_int)
     local top_int = 2 ^ (bits_int - 1);
     if (value_int >= top_int) then return value_int - 2 * top_int; end
@@ -1173,7 +1189,7 @@ end
 local function RequestFarSpots()
     if (not config_hash.far_party) then return; end
     if (not (state_hash.viewer_open_bool[1] or state_hash.party_open_bool[1])) then return; end
-    if (not (config_hash.show_party or config_hash.show_alliance or state_hash.party_open_bool[1])) then return; end
+    if (not (config_hash.show_party or config_hash.show_alliance or config_hash.mini_show_party or config_hash.mini_show_alliance or state_hash.party_open_bool[1])) then return; end
     local now_num = os.clock();
     if (now_num - far_last_num < far_every_num) then return; end
     far_last_num = now_num;
@@ -1205,8 +1221,8 @@ local function GetPeople(zone_str, only_me_bool)
         for i = 0, 17 do
             local kind_str = (i == 0 and 'me') or (i <= 5 and 'party') or 'alliance';
             local want_bool = (kind_str == 'me' and (only_me_bool or config_hash.show_me))
-                           or (kind_str == 'party' and config_hash.show_party)
-                           or (kind_str == 'alliance' and config_hash.show_alliance);
+                           or (kind_str == 'party' and pos_hash.Opt('show_party'))
+                           or (kind_str == 'alliance' and pos_hash.Opt('show_alliance'));
             local flash_hash = state_hash.flash_hash;
             if (flash_hash ~= nil and os.clock() < flash_hash.until_num and party:GetMemberName(i) == flash_hash.name) then
                 want_bool = true;       -- a member picked in the list shows even if their dots are off
@@ -1342,7 +1358,7 @@ function pos_hash.ScanEntities(zone_str)
     if (pos_hash.ent_zone == zone_str and now_num - pos_hash.ent_scan_at < 0.25) then return pos_hash.ent_list; end
     pos_hash.ent_scan_at, pos_hash.ent_zone = now_num, zone_str;
     local list_arr = { };
-    if (config_hash.show_mobs or config_hash.show_npcs or config_hash.show_pcs) then
+    do  -- every kind is listed; each map picks which to draw
         pcall(function ()
             local party  = AshitaCore:GetMemoryManager():GetParty();
             local entity = AshitaCore:GetMemoryManager():GetEntity();
@@ -1363,9 +1379,7 @@ function pos_hash.ScanEntities(zone_str)
                     if (bit.band(flags_int, 0x10) ~= 0) then kind_str = 'mob';
                     elseif (bit.band(flags_int, 0x01) ~= 0 or (idx >= 0x400 and idx < 0x700)) then kind_str = 'pc';
                     else kind_str = 'npc'; end
-                    local want_bool = (kind_str == 'mob' and config_hash.show_mobs) or (kind_str == 'npc' and config_hash.show_npcs)
-                                   or (kind_str == 'pc' and config_hash.show_pcs);
-                    local name_str = want_bool and entity:GetName(idx) or nil;
+                    local name_str = entity:GetName(idx);
                     -- Names starting with _ are doors and other unnamed objects; the game's map leaves those out too.
                     if (name_str ~= nil and name_str ~= '' and name_str:sub(1, 1) ~= '_') then
                         local status_int = entity:GetStatus(idx) or 0;
@@ -1393,9 +1407,10 @@ function pos_hash.DrawEntities(draw_list, zone_str, floor_int, origin_x, origin_
     local color_hash = { };
     for key_str, color_arr in pairs(pos_hash.ent_colors) do color_hash[key_str] = ToColor(color_arr); end
     local now_num, tip_str = os.clock(), nil;
+    local want_hash = { mob = pos_hash.Opt('show_mobs'), npc = pos_hash.Opt('show_npcs'), pc = pos_hash.Opt('show_pcs') };
     for _, ent in ipairs(list_arr) do
         local x_num, y_num = entity:GetLocalPositionX(ent.idx), entity:GetLocalPositionY(ent.idx);
-        if (x_num ~= nil and (x_num ~= 0 or y_num ~= 0)) then
+        if (want_hash[ent.kind] and x_num ~= nil and (x_num ~= 0 or y_num ~= 0)) then
             local on_bool = true;
             if (multi_bool) then
                 -- Which floor: asked once a second per entity (staggered so it's spread out).
@@ -1478,7 +1493,7 @@ function pos_hash.DrawMe(draw_list, cx, cy, yaw_num, mx_num, my_num)
     draw_list:AddCircleFilled({ hx, hy }, r_num, fill_int, 16);
     draw_list:AddCircleFilled({ hx, hy }, 2.6, rim_int, 12);
     draw_list:AddCircleFilled({ hx, hy }, 1.9, dot_int, 12);
-    if (config_hash.grid_on_me and mx_num ~= nil) then pos_hash.DrawGridLabel(draw_list, cx, cy, GridName(mx_num, my_num)); end
+    if (pos_hash.Opt('grid_on_me') and mx_num ~= nil) then pos_hash.DrawGridLabel(draw_list, cx, cy, GridName(mx_num, my_num)); end
 end
 
 -- The grid square above your arrow, in the style you picked (color, size, edge, box, height).
@@ -1556,17 +1571,19 @@ end
 
 -- Is a kind of pin shown on this map? A choice made on the map wins over the all-maps one.
 function pos_hash.KindShown(kind_str, zone_str)
-    local zone_hash = zone_str ~= nil and (config_hash.zone_kinds or { })[zone_str] or nil;
+    local zone_hash = zone_str ~= nil and (config_hash[pos_hash.ctx == 'mini' and 'mini_zone_kinds' or 'zone_kinds'] or { })[zone_str] or nil;
     if (zone_hash ~= nil and zone_hash[kind_str] ~= nil) then return zone_hash[kind_str] == true; end
     return pos_hash.KindShownAll(kind_str);
 end
 
 function pos_hash.SetKindShown(kind_str, zone_str, shown_bool)
-    config_hash.zone_kinds = config_hash.zone_kinds or T{ };
-    config_hash.zone_kinds[zone_str] = config_hash.zone_kinds[zone_str] or T{ };
+    local table_str = pos_hash.ctx == 'mini' and 'mini_zone_kinds' or 'zone_kinds';
+    config_hash[table_str] = config_hash[table_str] or T{ };
+    local kinds_hash = config_hash[table_str];
+    kinds_hash[zone_str] = kinds_hash[zone_str] or T{ };
     -- Same as the all-maps setting: no need to remember it for this map.
     if (shown_bool == pos_hash.KindShownAll(kind_str)) then shown_bool = nil; end
-    config_hash.zone_kinds[zone_str][kind_str] = shown_bool;
+    kinds_hash[zone_str][kind_str] = shown_bool;
     state_hash.dirty_bool = true;
 end
 
@@ -1576,6 +1593,7 @@ function pos_hash.SetKindAll(kind_str, shown_bool)
     elseif (kind_str == 'mine') then config_hash.show_mine = shown_bool;
     else config_hash.guides_hidden[kind_str] = not shown_bool; end
     for _, zone_hash in pairs(config_hash.zone_kinds or { }) do zone_hash[kind_str] = nil; end
+    for _, zone_hash in pairs(config_hash.mini_zone_kinds or { }) do zone_hash[kind_str] = nil; end
     state_hash.dirty_bool = true;
 end
 
@@ -1594,9 +1612,9 @@ function pos_hash.DrawDotToggles(id_str, flow_bool, zone_str)
         table.insert(items_arr, { label = label_str, color = color_arr, get = get_func, set = set_func, tip = tip_str });
         return items_arr[#items_arr];
     end
-    local function Flag(key_str) return function () return config_hash[key_str] == true; end, function (v) config_hash[key_str] = v; end; end
+    local function Flag(key_str) return function () return pos_hash.Opt(key_str) == true; end, function (v) pos_hash.SetOpt(key_str, v); end; end
     -- Pins: shown or hidden on this map only (the notes manager sets all maps at once).
-    local map_tip_str = '\n(This map only. The notes manager, /mn, sets all maps.)';
+    local map_tip_str = '\n(This zone on the ' .. (pos_hash.ctx == 'mini' and 'minimap' or 'full map') .. ' only. The notes manager, /mn, sets all maps.)';
     local function Kind(kind_str, label_str, color_arr, tip_str)
         Add(label_str, color_arr,
             function () return pos_hash.KindShown(kind_str, zone_str); end,
@@ -4987,6 +5005,7 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
                      or (action_str == 'grid' and 'grid_on_me') or (action_str == 'pad' and 'pad_map') or ('show_' .. action_str);
         config_hash[key_str] = not config_hash[key_str];
         if (key_str == 'show_paths') then pos_hash.SetKindAll('paths', config_hash.show_paths ~= false); end
+        if (config_hash['mini_' .. key_str] ~= nil) then config_hash['mini_' .. key_str] = config_hash[key_str]; end   -- both maps
         Save();
         Log(('%s: %s'):fmt(key_str, tostring(config_hash[key_str])));
     elseif (action_str == 'wiki' and (args_arr[3] == 'add' or args_arr[3] == 'remove') and GetGuides()[args_arr[4] or ''] ~= nil) then
@@ -5148,9 +5167,12 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     NmTick();
     pcall(RecTick);
     pcall(state_hash.share.Tick);
+    -- The minimap stays up while you type (it doesn't cover the chat line).
+    pos_hash.ctx = 'mini';
+    DrawMinimap();
+    pos_hash.ctx = 'full';
     if (not typing_bool) then
         DrawViewer();
-        DrawMinimap();
         DrawPartyWindow();
         DrawSearchWindow();
         DrawNmWindow();

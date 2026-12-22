@@ -86,7 +86,7 @@ A small map that can stay open all the time. It's on by default and shows the zo
 
 The zone name and your grid square (like `J-6`) sit on their own line under the buttons and shrink to fit however narrow the minimap is. The minimap hides itself where there is no map: inside your Mog House, in cloisters and other small areas with no map picture. It comes back when you leave.
 
-It shows the same pins, your arrow, dots and the line to a selected note as the full map. Closing the full map any other way (its close box, Escape, B, or closing the game's map) also brings the minimap back. Escape and B never close the minimap.
+It shows the same kinds of pins, your arrow, dots and the line to a selected note as the full map. Its **Dots** menu is its own: what you turn on or off there only changes the minimap, and the checkboxes under the full map's buttons only change the full map. The minimap also stays up while you type in the chat line. Closing the full map any other way (its close box, Escape, B, or closing the game's map) also brings the minimap back. Escape and B never close the minimap.
 
 ## You and your party on the map
 
