@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.55';
+addon.version   = '2.56';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -116,6 +116,7 @@ local default_settings_hash = T{
     minimap_h   = 250,
     minimap_x   = nil,
     minimap_y   = nil,
+    pad_close   = true,     -- Xbox B closes the full map (the note editor first)
     minimap_lock = true,    -- the minimap keeps its size; unlock it (lock button) to resize
     show_mobs   = true,     -- red dots for enemies near you (on both maps)
     show_npcs   = true,     -- green dots for NPCs near you
@@ -4864,6 +4865,13 @@ local function DrawManager()
 
         DrawOnTopOption('manager', false);
 
+        local pad_arr = { config_hash.pad_close == true };
+        if (imgui.Checkbox('Xbox controller: B closes the full map', pad_arr)) then
+            config_hash.pad_close = pad_arr[1];
+            Save();
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('While the full map is open, B closes the note editor first, then the map.\nWith the full map closed, B goes to the game as usual.'); end
+
         local me_arr = { config_hash.show_me };
         if (imgui.Checkbox('Show where I am on the map', me_arr)) then
             config_hash.show_me = me_arr[1];
@@ -5205,7 +5213,7 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
     end
 end);
 
--- Escape on the keyboard closes the note editor and
+-- Escape on the keyboard (or B on a controller, full map only) closes the note editor and
 -- then the map window, like the game's own windows. Returns true if the press
 -- should be kept from the game.
 local function CloseTopWindow()
@@ -5271,7 +5279,22 @@ ashita.events.register('key_data', 'mapnotes_key_data_cb', function (e)
     if (CloseTopWindow()) then e.blocked = true; end
 end);
 
--- (The controller's buttons are left alone: on the full map only LT / RT are used, below.)
+-- B on an Xbox controller (XInput button 13, same numbering tCrossBar uses) closes the full
+-- map: the note editor first if it's open, then the map. Only while the full map is open;
+-- otherwise B goes to the game as usual. Turn it off in the manager (pad_close).
+ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
+    if (e.button ~= 13 or not config_hash.pad_close) then return; end
+    if (e.state ~= 1) then
+        -- Swallow the release too if we swallowed the press.
+        if (state_hash.b_blocked_bool) then e.blocked = true; state_hash.b_blocked_bool = false; end
+        return;
+    end
+    if (ChatInputOpen() or not state_hash.viewer_open_bool[1]) then return; end
+    if (CloseTopWindow()) then
+        e.blocked = true;
+        state_hash.b_blocked_bool = true;
+    end
+end);
 
 -- The whole controller state, every poll: LT / RT on the full map.
 ashita.events.register('xinput_state', 'mapnotes_xinput_state_cb', function (e)

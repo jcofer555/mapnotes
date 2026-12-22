@@ -70,7 +70,9 @@ In the map window:
 
 ### Xbox controller on the full map
 
-While the full map is open, **LT** and **RT** flip to the previous / next map of the zone in zones with more than one map (turn it off with the **Controller** checkbox or `/mn pad`). The triggers don't reach the game while the full map is open; every other button (B included) and both sticks stay with the game as usual.
+While the full map is open, **LT** and **RT** flip to the previous / next map of the zone in zones with more than one map (turn it off with the **Controller** checkbox or `/mn pad`). The triggers don't reach the game while the full map is open; every other button and both sticks stay with the game as usual.
+
+**B** closes the full map (the note editor first, if one is open). With the full map closed, B goes to the game. Turn it off with **Xbox controller: B closes the full map** in the manager.
 
 Your own pins are red when the note is hidden and blue when it's shown. Wiki pins have a color per set: EXP camps green, cure burn camps cyan, BST burn camps purple, BST solo camps pink, coffer spots orange and clamming points brown. They keep their color and get a white ring when the note is open. Wiki pins can't be dragged, so they stay where the wiki puts them. Any pin turns gold for a few seconds after you pick it. A legend under the map buttons shows which is which.
 
@@ -94,7 +96,7 @@ A small map that can stay open all the time. It's on by default and shows the zo
 
 The zone name and your grid square (like `J-6`) sit on their own line under the buttons and shrink to fit however narrow the minimap is. The minimap hides itself where there is no map: inside your Mog House, in cloisters and other small areas with no map picture. It comes back when you leave.
 
-It shows the same kinds of pins, your arrow, dots and the line to a selected note as the full map. Its **Dots** menu is its own: what you turn on or off there only changes the minimap, and the checkboxes under the full map's buttons only change the full map. The minimap also stays up while you type in the chat line. Closing the full map any other way (its close box, Escape, or closing the game's map) also brings the minimap back. Escape never closes the minimap.
+It shows the same kinds of pins, your arrow, dots and the line to a selected note as the full map. Its **Dots** menu is its own: what you turn on or off there only changes the minimap, and the checkboxes under the full map's buttons only change the full map. The minimap also stays up while you type in the chat line. Closing the full map any other way (its close box, Escape, B, or closing the game's map) also brings the minimap back. Escape never closes the minimap.
 
 ## You and your party on the map
 
