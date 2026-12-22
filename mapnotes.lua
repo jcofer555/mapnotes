@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.44';
+addon.version   = '2.45';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -130,6 +130,7 @@ local default_settings_hash = T{
     mini_show_mobs = true, mini_show_npcs = true, mini_show_pcs = true,
     mini_show_party = true, mini_show_alliance = false, mini_grid_on_me = true,
     mini_zone_kinds = T{ },
+    ping_on_open = true,    -- party/alliance dots ping for a few seconds when the full map opens
     grid_on_me  = true,     -- your grid square (like J-6) shown above your marker
     grid_color  = 'gold',   -- its text color: gold or one of the pin colors
     grid_size   = 14,       -- its text size
@@ -1668,6 +1669,9 @@ function pos_hash.DrawDotToggles(id_str, flow_bool, zone_str)
     g, s = Flag('show_party');        Add('Party', pos_hash.ent_colors.pc, g, s, 'Party members: blue dots for players, green for Trusts.');
     g, s = Flag('show_alliance');     Add('Alliance', pos_hash.ent_colors.pc, g, s);
     g, s = Flag('grid_on_me');        Add('Grid above me', pos_hash.GridColor(), g, s, 'Show your grid square (like J-6) above your arrow.').style = true;
+    if (pos_hash.ctx ~= 'mini') then
+        g, s = Flag('ping_on_open');  Add('Ping party on open', pos_hash.ent_colors.pc, g, s, 'When the full map opens, party and alliance dots ping for a few seconds\n(only those whose dots are turned on).');
+    end
 
     for i, item in ipairs(items_arr) do
         if (flow_bool and i > 1) then
@@ -1838,6 +1842,18 @@ local function DrawPeople(zone_str, floor_int, origin_x, origin_y, side_num)
                     -- blue for players, green for Trusts.
                     local color_arr = who_hash.trust and pos_hash.ent_colors.npc or pos_hash.ent_colors.pc;
                     draw_list:AddCircleFilled({ cx, cy }, 2.2, ToColor(color_arr), 8);
+                end
+                -- Ping: rings spreading out from party and alliance dots for a few seconds
+                -- (on opening the full map, or the minimap's Ping button). Members whose
+                -- dots are turned off on this map aren't drawn, so they don't ping either.
+                local ping_until = (pos_hash.ping_hash or { })[pos_hash.ctx];
+                if (who_hash.kind ~= 'me' and ping_until ~= nil and os.clock() < ping_until) then
+                    local base_arr = who_hash.trust and pos_hash.ent_colors.npc or pos_hash.ent_colors.pc;
+                    for k = 0, 1 do
+                        local phase_num = ((os.clock() * 1.2) + k * 0.5) % 1;
+                        draw_list:AddCircle({ cx, cy }, 4 + phase_num * 20, ToColor({ 0, 0, 0, 0.6 * (1 - phase_num) }), 24, 3.5);
+                        draw_list:AddCircle({ cx, cy }, 4 + phase_num * 20, ToColor({ base_arr[1], base_arr[2], base_arr[3], 1 - phase_num }), 24, 2);
+                    end
                 end
                 -- Picked in the party list: pulsing rings for a few seconds.
                 local flash_hash = state_hash.flash_hash;
@@ -2346,6 +2362,11 @@ local function OpenViewer(zone_str, floor_int)
         elseif (state_hash.viewer_zone_str ~= zone_str) then
             state_hash.viewer_floor_int = 1;
         end
+    end
+    -- Opening the full map pings your party and alliance so they're easy to spot.
+    if (not state_hash.viewer_open_bool[1] and config_hash.ping_on_open ~= false) then
+        pos_hash.ping_hash = pos_hash.ping_hash or { };
+        pos_hash.ping_hash.full = os.clock() + 3;
     end
     state_hash.viewer_zone_str     = zone_str;
     state_hash.viewer_open_bool[1] = true;
@@ -4379,6 +4400,12 @@ local function DrawMinimap()
         if (imgui.SmallButton('+##mapnotes_mini_in')) then zoom_num = zoom_num * 1.15; end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Look closer (mouse wheel works too).'); end
         imgui.SameLine(0, 3);
+        if (imgui.SmallButton('Ping##mapnotes_mini_ping')) then
+            pos_hash.ping_hash = pos_hash.ping_hash or { };
+            pos_hash.ping_hash.mini = os.clock() + 3;
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Flash where your party and alliance are for a few seconds\n(only those whose dots are turned on in Dots).'); end
+        imgui.SameLine(0, 3);
         if (imgui.SmallButton('Dots##mapnotes_mini_dots')) then imgui.OpenPopup('##mapnotes_mini_dots_menu'); end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Choose what shows: enemies, NPCs, players, party, recorded paths,\nyour grid square above your arrow...'); end
         if (ComboOpened(imgui.BeginPopup('##mapnotes_mini_dots_menu'))) then
@@ -5040,9 +5067,9 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         Save();
         Log('Use this map instead of the game map: ' .. tostring(config_hash.auto_open));
     elseif (action_str == 'me' or action_str == 'party' or action_str == 'alliance' or action_str == 'follow' or action_str == 'far' or action_str == 'route' or action_str == 'typing'
-            or action_str == 'mobs' or action_str == 'npcs' or action_str == 'pcs' or action_str == 'paths' or action_str == 'grid' or action_str == 'pad') then
+            or action_str == 'mobs' or action_str == 'npcs' or action_str == 'pcs' or action_str == 'paths' or action_str == 'grid' or action_str == 'pad' or action_str == 'ping') then
         local key_str = (action_str == 'follow' and 'follow_me') or (action_str == 'far' and 'far_party') or (action_str == 'route' and 'walk_route') or (action_str == 'typing' and 'hide_typing')
-                     or (action_str == 'grid' and 'grid_on_me') or (action_str == 'pad' and 'pad_map') or ('show_' .. action_str);
+                     or (action_str == 'grid' and 'grid_on_me') or (action_str == 'pad' and 'pad_map') or (action_str == 'ping' and 'ping_on_open') or ('show_' .. action_str);
         config_hash[key_str] = not config_hash[key_str];
         if (key_str == 'show_paths') then pos_hash.SetKindAll('paths', config_hash.show_paths ~= false); end
         if (config_hash['mini_' .. key_str] ~= nil) then config_hash['mini_' .. key_str] = config_hash[key_str]; end   -- both maps

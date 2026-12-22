@@ -81,6 +81,7 @@ A small map that can stay open all the time. It's on by default and shows the zo
 | Drag the minimap | Move it. Its spot, size and zoom are remembered |
 | **Lock minimap size** (in the **Dots** menu) | On by default: the minimap keeps the size you set and its edges can't be dragged. Untick it, drag an edge or corner to resize, then tick it again |
 | Hover / click a pin | Show the note's text / open that note on the full map |
+| **Ping** button | Flash where your party and alliance are for a few seconds (only members whose dots are turned on in the minimap's Dots menu) |
 | **Dots** button | Choose what shows (and lock the minimap's size): enemies, NPCs, players, party, alliance, recorded paths, the wiki sets, and your grid square above your arrow |
 | **x** button | Turn the minimap off. `/mn mini` turns it back on |
 
@@ -100,6 +101,7 @@ Around you, dots show what the game has loaded nearby, like the game's own map: 
 | **Follow me** | Keep the map on your floor and centered on you as you move |
 | **Party** checkbox | Show party members (on by default): small blue dots for players, green for Trusts, like the game's map |
 | **Alliance** checkbox | Show alliance members as small blue dots (off by default) |
+| **Ping party on open** checkbox | On by default: when the full map opens, rings spread out from your party and alliance dots for a few seconds so they're easy to spot. Members whose dots are turned off don't ping. The minimap never pings on its own; use its **Ping** button. `/mn ping` turns it on or off |
 | **Party locations** | Open a list of everyone in your party and alliance: their zone, map grid square (like `H-8`), X/Y/Z position, map floor, and how far they are from you. Click a name to open that zone's map at their spot and make their marker flash for a few seconds (it shows even if their Party or Alliance dots are turned off) |
 
 Under the buttons, the map shows your own coordinates as they change: your grid square, X, Y and Z, and which map you're on in zones with several. Hover over a dot or the arrow to see the name. Party and alliance members show anywhere in your zone. Nearby members come from the characters loaded on your screen; for those farther away, mapnotes asks the server where they are every few seconds while the map or the party list is open, the same request the game's own map sends. Far-away positions refresh every few seconds instead of every frame. Type `/mn far` to turn the request off, which limits dots to nearby members. Members in other zones aren't shown on your zone's map.
