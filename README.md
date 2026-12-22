@@ -6,6 +6,17 @@ An Ashita v4 addon for HorizonXI that lets you pin your own notes to zone maps. 
 
 Each note is a pin on the zone's map. A note's text stays hidden until you click its pin, so the map stays clean. You can drag pins around, show or hide notes one at a time or all at once, and browse the map of any zone, not just the one you're in.
 
+## What it does
+
+- **Full map** of any zone, with your notes as pins, you, your party and the enemies, NPCs and players near you. It can open in place of the game's map.
+- **Minimap** that stays on screen and follows you.
+- **Ready-made notes** from the HorizonXI wiki: EXP camps, cure burn, BST burn and BST solo camps, coffer spots and clamming points.
+- **A walking line** from you to any note, along paths you can really walk.
+- **Path recorder** that saves the way you walked, with the NPCs and doors to use, as a note.
+- **NM timers** for 254 notorious monsters: kill times, spawn windows and placeholder repops.
+- **Party locations**, with a ping that makes your party easy to spot.
+- **Xbox controller** support on the full map.
+
 ## Installation
 
 1. Copy the `mapnotes` folder into your game's `addons` folder, so you have:
@@ -15,7 +26,9 @@ Each note is a pin on the zone's map. A note's text stays hidden until you click
    HorizonXI\Game\addons\mapnotes\guides.lua
    HorizonXI\Game\addons\mapnotes\mapink.lua
    HorizonXI\Game\addons\mapnotes\nmdata.lua
+   HorizonXI\Game\addons\mapnotes\winsnap.lua
    HorizonXI\Game\addons\mapnotes\maps\*.jpg
+   HorizonXI\Game\addons\mapnotes\nav\*.nav
    ```
 2. In game, run `/addon load mapnotes`. To load it every time, add that line to your Ashita startup script.
 
@@ -49,7 +62,7 @@ In the map window:
 | **Window fits map** | The map window wraps around the map and grows or shrinks with it |
 | Typing in the game's chat line | Map Notes windows step aside so the chat shows, and come back when you finish typing (`/mn typing` turns this off) |
 | **100%** | Put the map back to its normal size |
-| **Escape**, or **B** on an Xbox controller | One press closes the note editor, then the map window, then the party list. B can be turned off in the manager. |
+| **Escape**, or **B** on an Xbox controller | Each press closes one window: the note editor first, then the map, the search window, the party list and the NM timers. B can be turned off in the manager. |
 | Checkboxes under the map buttons | Each kind of pin or dot has a colored checkbox. The pin kinds (**Your notes**, each wiki set such as **EXP camps**, **Coffer spots** or **Clamming points**, and **Recorded paths** with their trail, dots and pins) are shown or hidden **per map**: untick one and it hides on that zone's map only, on both the full map and the minimap. The notes manager (`/mn`) sets them for all maps at once. The dots (**Enemies**, **NPCs**, **Players**, **Party**, **Alliance**) and **Grid above me** apply everywhere |
 | **Style** next to Grid above me | Pick the grid square's text color, text size, height above your arrow, a dark edge around the letters and a dark box behind it. **Reset** puts it back to gold, size 14 |
 
@@ -175,13 +188,15 @@ Type `/mn` to open the manager. In it you can:
 
 - Add a note in your current zone, or open the map.
 - Turn **Use this map instead of the game map** on or off.
-- Map Notes windows can't be dragged off the screen. If part of one goes past an edge, it slides back on screen.
 - Turn **Always on top** on or off. It's on by default, and it keeps the map window and the other Map Notes windows in front of other addons' windows and the game menus. Other windows still come forward while you click or drag them. The same checkbox is at the top of the map window.
 - Turn **Hide XIUI and other overlays while the map is open** on or off. It shows under Always on top and only works while that is on. It's on by default. XIUI and some other addons draw on a layer above every window, so no window can cover them. While the map is open, this setting hides Ashita's text and picture overlays, and XIUI hides itself the same way it does for the game map. They come back when the map closes.
 - Turn **Show where I am on the map** on or off. It's on by default.
 - Turn **New notes are for this character only** on or off. It's off by default, so new notes and recorded paths are shared by all your characters (`/mn charonly`).
 - Set the default text size for notes.
+- Show or hide each kind of pin (your notes, recorded paths and each wiki set) on every map at once.
 - Pick a zone and see its notes in a list. Tick a note's checkbox to show it on the map, so you can show just some of them. Click a note's text to find it on the map, or use **Edit** and **Delete**.
+
+Map Notes windows can't be dragged off the screen. If part of one goes past an edge, it slides back on screen.
 
 ## Editing a note
 
@@ -222,6 +237,8 @@ The note editor lets you:
 | `/mn nmalerts` | Turn the NM chat alerts on or off (on by default) |
 | `/mn route` | Make the line to a note follow walkable paths, or go straight (on by default) |
 | `/mn far` | Turn asking the server for far-away party/alliance positions on or off (on by default) |
+| `/mn ping` | Turn the party ping when the full map opens on or off (on by default) |
+| `/mn typing` | Turn hiding Map Notes windows while you type in chat on or off (on by default; the minimap always stays) |
 | `/mn follow` | Turn "Follow me" on or off |
 | `/mn where` | Print your position, floor and map spot (for troubleshooting a marker in the wrong place) |
 | `/mn menu` | Print the name of the open game menu (for troubleshooting) |
@@ -230,7 +247,7 @@ The note editor lets you:
 
 ## Map pictures
 
-The map pictures in `maps\` come from the [HorizonXI Wiki](https://horizonffxi.wiki/)'s interactive maps, which use the Remapster maps. There are 419 maps covering 138 zones.
+The map pictures in `maps\` come from the [HorizonXI Wiki](https://horizonffxi.wiki/)'s interactive maps, which use the Remapster maps. There are 419 maps covering 142 zones.
 
 Files are named by zone ID:
 
@@ -254,4 +271,5 @@ Notes saved by version 1.x, which sat on top of the game's map, are moved onto t
 - Far-away party and alliance members are only shown in the zone you're in, because the server only reports members in your zone.
 
 ## Window snapping
-While you drag a window, its edges snap to the edges of other windows within 10 pixels: this addon's own windows, the windows of jcofer555's other addons that have it (eventtracker, mapnotes, xmacro, infomanager), and the edges of the screen. Side by side windows also line up their tops or bottoms, and stacked windows line up their left or right sides. It lives in `winsnap.lua`, which is the same file in each of those addons.
+
+While you drag a window, its edges snap to the edges of other windows within 10 pixels: this addon's own windows, the windows of jcofer555's other addons that have it (eventtracker, xmacro, infomanager), and the edges of the screen. Side by side windows also line up their tops or bottoms, and stacked windows line up their left or right sides. It lives in `winsnap.lua`, which is the same file in each of those addons.
