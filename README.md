@@ -86,10 +86,10 @@ A small map that can stay open all the time. It's on by default and shows the zo
 | **Mini** button in the full map | Close the full map and go back to the minimap |
 | **-** / **+**, or the **mouse wheel** over the minimap | See more of the map, or look closer |
 | **Shift** + drag the minimap | Move it, the same way infoexporter's Bags window moves: hold Shift and drag it anywhere (once a drag has started you can let go of Shift). It snaps to other windows and the screen edges as you drag. Without Shift it stays pinned to its spot, so it can't be moved by accident, and the new spot is saved when you let go of the mouse. Its spot, size and zoom are remembered for each character separately, so every character can keep its minimap in a different place |
-| **Lock minimap size** (in the **Dots** menu) | On by default: the minimap keeps the size you set and its edges can't be dragged. Untick it, drag an edge or corner to resize, then tick it again |
+| **Lock** button (padlock, next to **Dots**) | Locked (closed padlock, the default): the minimap keeps the size you set and its edges can't be dragged. Click it to unlock (open padlock), drag an edge or corner to resize, then click it again to lock |
 | Hover / click a pin | Show the note's text / open that note on the full map |
 | **Ping** button | Flash where your party and alliance are for a few seconds (only members whose dots are turned on in the minimap's Dots menu) |
-| **Dots** button | Choose what shows (and lock the minimap's size): enemies, NPCs, players, party, alliance, recorded paths, the wiki sets, and your grid square above your arrow |
+| **Dots** button | Choose what shows: enemies, NPCs, players, party, alliance, recorded paths, the wiki sets, and your grid square above your arrow |
 | **x** button | Turn the minimap off. `/mn mini` turns it back on |
 
 The zone name and your grid square (like `J-6`) sit on their own line under the buttons and shrink to fit however narrow the minimap is. The minimap hides itself where there is no map: inside your Mog House, in cloisters and other small areas with no map picture. It comes back when you leave.

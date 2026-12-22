@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.54';
+addon.version   = '2.55';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -116,7 +116,7 @@ local default_settings_hash = T{
     minimap_h   = 250,
     minimap_x   = nil,
     minimap_y   = nil,
-    minimap_lock = true,    -- the minimap keeps its size; unlock it (Dots menu) to resize
+    minimap_lock = true,    -- the minimap keeps its size; unlock it (lock button) to resize
     show_mobs   = true,     -- red dots for enemies near you (on both maps)
     show_npcs   = true,     -- green dots for NPCs near you
     show_pcs    = true,     -- blue dots for other players near you
@@ -1349,6 +1349,30 @@ local function ToColor(color_arr)
     if (imgui.GetColorU32 ~= nil) then return imgui.GetColorU32(color_arr); end
     local r, g, b, a = math.floor(color_arr[1] * 255), math.floor(color_arr[2] * 255), math.floor(color_arr[3] * 255), math.floor(color_arr[4] * 255);
     return bit.bor(bit.lshift(a, 24), bit.lshift(b, 16), bit.lshift(g, 8), r);
+end
+
+-- A small button with a padlock drawn on it (the game font has no lock symbol).
+-- Closed lock = locked. Returns true when clicked.
+function pos_hash.LockButton(id_str, locked_bool)
+    local clicked_bool = imgui.SmallButton('    ##' .. id_str);
+    local ok_bool, x0, y0, x1, y1 = pcall(function ()
+        local ax, ay = GetPair(imgui.GetItemRectMin());
+        local bx, by = GetPair(imgui.GetItemRectMax());
+        return ax, ay, bx, by;
+    end);
+    if (not ok_bool or type(x0) ~= 'number' or type(x1) ~= 'number') then return clicked_bool; end
+    local dl = imgui.GetWindowDrawList();
+    local cx, h = (x0 + x1) / 2, y1 - y0;
+    local col = ToColor(locked_bool and { 1.0, 0.82, 0.3, 1 } or { 0.85, 0.85, 0.85, 1 });
+    local body_top = y0 + h * 0.48;
+    if (locked_bool) then
+        dl:AddRect({ cx - 3, y0 + h * 0.15 }, { cx + 3, body_top + 3 }, col, 3, 0, 1.5);
+    else
+        -- Open: the shackle is lifted and swung to the right.
+        dl:AddRect({ cx, y0 + h * 0.05 }, { cx + 6, body_top + 1 }, col, 3, 0, 1.5);
+    end
+    dl:AddRectFilled({ cx - 5, body_top }, { cx + 5, y1 - h * 0.1 }, col, 1);
+    return clicked_bool;
 end
 
 ---------------------------------------------------------------------------
@@ -4474,14 +4498,17 @@ local function DrawMinimap()
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Choose what shows: enemies, NPCs, players, party, recorded paths,\nyour grid square above your arrow...'); end
         if (ComboOpened(imgui.BeginPopup('##mapnotes_mini_dots_menu'))) then
             pos_hash.DrawDotToggles('mini', false, zone_str);
-            imgui.Separator();
-            local lock_arr = { lock_bool };
-            if (imgui.Checkbox('Lock minimap size##mapnotes_mini_lock', lock_arr)) then
-                config_hash.minimap_lock = lock_arr[1];
-                state_hash.dirty_bool = true;
-            end
-            if (imgui.IsItemHovered()) then imgui.SetTooltip('On: the minimap keeps its size.\nOff: drag its edge or corner to resize it, then lock it again.'); end
             imgui.EndPopup();
+        end
+        imgui.SameLine(0, 3);
+        -- Lock: the minimap keeps its size. Unlocked, its edges can be dragged to resize it.
+        if (pos_hash.LockButton('mapnotes_mini_lock', lock_bool)) then
+            config_hash.minimap_lock = not lock_bool;
+            state_hash.dirty_bool = true;
+        end
+        if (imgui.IsItemHovered()) then
+            imgui.SetTooltip(lock_bool and 'Size locked: the minimap keeps its size. Click to unlock and resize it.'
+                or 'Size unlocked: drag an edge or corner to resize the minimap, then click to lock it again.');
         end
         imgui.SameLine(0, 3);
         if (imgui.SmallButton('x##mapnotes_mini_close')) then close_bool = true; end
