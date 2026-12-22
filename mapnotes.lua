@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.46';
+addon.version   = '2.47';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1720,23 +1720,42 @@ function pos_hash.PadActive()
     return config_hash.pad_map and state_hash.viewer_open_bool[1] and not state_hash.typing_bool and not ChatInputOpen();
 end
 
+-- Wall-clock seconds (os.clock counts CPU time, which runs fast when the game is busy).
+pcall(ffi.cdef, 'uint32_t GetTickCount(void);');
+function pos_hash.Now()
+    local ok_bool, ms = pcall(function () return ffi.C.GetTickCount(); end);
+    if (ok_bool and ms ~= nil) then return tonumber(ms) / 1000; end
+    return os.clock();
+end
+
+-- Starts a ping ('full' or 'mini') for 3 seconds.
+function pos_hash.Ping(which_str)
+    pos_hash.ping_hash = pos_hash.ping_hash or { };
+    pos_hash.ping_hash[which_str] = pos_hash.Now() + 3;
+end
+
+-- One press of A (from either controller event; presses closer than 0.1 s count once).
+-- Three within 1.2 seconds ping your party and alliance again: on the full map when it's
+-- open, otherwise on the minimap (there A still reaches the game as usual).
+function pos_hash.APress()
+    local pad = pos_hash.pad;
+    local now_num = pos_hash.Now();
+    pad.a_times = pad.a_times or { };
+    local last_num = pad.a_times[#pad.a_times];
+    if (last_num ~= nil and now_num - last_num < 0.1) then return; end
+    table.insert(pad.a_times, now_num);
+    while (#pad.a_times > 3) do table.remove(pad.a_times, 1); end
+    if (#pad.a_times == 3 and now_num - pad.a_times[1] <= 1.2) then
+        pad.a_times = { };
+        pos_hash.Ping(state_hash.viewer_open_bool[1] and 'full' or 'mini');
+    end
+end
+
 function pos_hash.PadState(e)
     local pad = pos_hash.pad;
-    -- A three times fast pings your party and alliance again: on the full map when it's
-    -- open, otherwise on the minimap (there A still reaches the game as usual).
     if (e.state ~= nil and not ChatInputOpen()) then
         local a_bool = bit.band(tonumber(ffi.cast('mapnotes_xstate_t*', e.state).Gamepad.wButtons) or 0, 0x1000) ~= 0;
-        if (a_bool and not pad.a_down) then
-            local now_num = os.clock();
-            pad.a_times = pad.a_times or { };
-            table.insert(pad.a_times, now_num);
-            while (#pad.a_times > 3) do table.remove(pad.a_times, 1); end
-            if (#pad.a_times == 3 and now_num - pad.a_times[1] <= 0.9) then
-                pad.a_times = { };
-                pos_hash.ping_hash = pos_hash.ping_hash or { };
-                pos_hash.ping_hash[state_hash.viewer_open_bool[1] and 'full' or 'mini'] = now_num + 3;
-            end
-        end
+        if (a_bool and not pad.a_down) then pos_hash.APress(); end
         pad.a_down = a_bool;
     end
     if (not pos_hash.PadActive() or e.state == nil) then
@@ -1864,7 +1883,7 @@ local function DrawPeople(zone_str, floor_int, origin_x, origin_y, side_num)
                 -- (on opening the full map, or the minimap's Ping button). Members whose
                 -- dots are turned off on this map aren't drawn, so they don't ping either.
                 local ping_until = (pos_hash.ping_hash or { })[pos_hash.ctx];
-                if (who_hash.kind ~= 'me' and ping_until ~= nil and os.clock() < ping_until) then
+                if (who_hash.kind ~= 'me' and ping_until ~= nil and pos_hash.Now() < ping_until) then
                     local base_arr = who_hash.trust and pos_hash.ent_colors.npc or pos_hash.ent_colors.pc;
                     for k = 0, 1 do
                         local phase_num = ((os.clock() * 1.2) + k * 0.5) % 1;
@@ -2382,8 +2401,7 @@ local function OpenViewer(zone_str, floor_int)
     end
     -- Opening the full map pings your party and alliance so they're easy to spot.
     if (not state_hash.viewer_open_bool[1] and config_hash.ping_on_open ~= false) then
-        pos_hash.ping_hash = pos_hash.ping_hash or { };
-        pos_hash.ping_hash.full = os.clock() + 3;
+        pos_hash.Ping('full');
     end
     state_hash.viewer_zone_str     = zone_str;
     state_hash.viewer_open_bool[1] = true;
@@ -4418,8 +4436,7 @@ local function DrawMinimap()
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Look closer (mouse wheel works too).'); end
         imgui.SameLine(0, 3);
         if (imgui.SmallButton('Ping##mapnotes_mini_ping')) then
-            pos_hash.ping_hash = pos_hash.ping_hash or { };
-            pos_hash.ping_hash.mini = os.clock() + 3;
+            pos_hash.Ping('mini');
         end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Flash where your party and alliance are for a few seconds\n(only those whose dots are turned on in Dots).'); end
         imgui.SameLine(0, 3);
@@ -5207,6 +5224,7 @@ end);
 -- XInput button 13 is B on Xbox controllers (same numbering tCrossBar uses).
 local xinput_b_int = 13;
 ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
+    if (e.button == 12 and e.state == 1 and not ChatInputOpen()) then pcall(pos_hash.APress); end
     -- Buttons the full map uses (D-pad, LB, RB, A, X, Y) don't reach the game while it's open.
     if (e.button ~= xinput_b_int and type(e.button) == 'number' and e.button >= 0 and e.button < 16
         and bit.band(pos_hash.pad_used_buttons, bit.lshift(1, e.button)) ~= 0 and pos_hash.PadActive()) then
