@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.50';
+addon.version   = '2.51';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -712,7 +712,8 @@ local function KeepOnScreen(key_str)
                 drag_hash = nil;
             end
         elseif (imgui.IsMouseClicked ~= nil and imgui.IsMouseClicked(0) and imgui.IsWindowHovered()
-            and not (imgui.IsAnyItemHovered ~= nil and imgui.IsAnyItemHovered())) then
+            and not (imgui.IsAnyItemHovered ~= nil and imgui.IsAnyItemHovered())
+            and (key_str ~= 'minimap' or imgui.GetIO().KeyShift == true)) then     -- the minimap moves only with Shift
             -- Pressed on the title bar or the window's background: a move may start.
             local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
             if (mouse_x ~= nil) then
@@ -964,6 +965,12 @@ local pos_hash = {
     floor_memo   = { },     -- floor_memo[key] = { at, pic }
     marker_err   = false,
 };
+
+-- Shift held down (Shift + drag moves the minimap).
+function pos_hash.ShiftDown()
+    local ok_bool, down = pcall(function () return imgui.GetIO().KeyShift; end);
+    return ok_bool and down == true;
+end
 
 -- Which map is being drawn ('full' or 'mini'): each has its own dot and pin choices.
 pos_hash.ctx = 'full';
@@ -4422,7 +4429,8 @@ local function DrawMinimap()
     if (ImGuiStyleVar_WindowPadding ~= nil) then imgui.PushStyleVar(ImGuiStyleVar_WindowPadding, { 3, 3 }); styles_int = styles_int + 1; end
     if (ImGuiStyleVar_WindowBorderSize ~= nil) then imgui.PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0); styles_int = styles_int + 1; end
     if (ImGuiStyleVar_ItemSpacing ~= nil) then imgui.PushStyleVar(ImGuiStyleVar_ItemSpacing, { 3, 2 }); styles_int = styles_int + 1; end
-    local mini_flags_int = minimap_flags_int;
+    -- NoMove: the minimap moves only by Shift + drag (handled by us), never by a plain drag.
+    local mini_flags_int = bit.bor(minimap_flags_int, ImGuiWindowFlags_NoMove or 0);
     if (lock_bool and ImGuiWindowFlags_NoResize ~= nil) then mini_flags_int = bit.bor(mini_flags_int, ImGuiWindowFlags_NoResize); end
     if (imgui.Begin('Minimap##mapnotes_minimap', state_hash.minimap_open_arr, mini_flags_int)) then
         KeepOnScreen('minimap');
@@ -4558,8 +4566,8 @@ local function DrawMinimap()
                 -- Double-click the map: full map.
                 local any_hovered_bool = imgui.IsAnyItemHovered ~= nil and imgui.IsAnyItemHovered() or false;
                 if (imgui.IsWindowHovered() and not any_hovered_bool and imgui.IsMouseDoubleClicked(0)) then full_bool = true; end
-                -- Press and drag anywhere on the map (not on a pin) to move the minimap.
-                if (imgui.IsWindowHovered() and not any_hovered_bool and imgui.IsMouseClicked(0) and win_x ~= nil and win_w ~= nil) then
+                -- Shift + press and drag anywhere on the map to move the minimap.
+                if (pos_hash.ShiftDown() and imgui.IsWindowHovered() and imgui.IsMouseClicked(0) and win_x ~= nil and win_w ~= nil) then
                     local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
                     if (mouse_x ~= nil) then
                         window_drag_hash['minimap'] = { off_x = mouse_x - win_x, off_y = mouse_y - win_y, w = win_w, h = win_h };

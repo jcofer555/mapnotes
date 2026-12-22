@@ -96,7 +96,7 @@ A small map that can stay open all the time. It's on by default and shows the zo
 | **Full** button (or double-click the minimap) | Switch to the full map window. The minimap hides while the full map is open |
 | **Mini** button in the full map | Close the full map and go back to the minimap |
 | **-** / **+**, or the **mouse wheel** over the minimap | See more of the map, or look closer |
-| Drag the minimap (press anywhere on the map, not on a pin) | Move it. Its spot, size and zoom are remembered for each character separately, so every character can keep its minimap in a different place |
+| **Shift** + drag the minimap | Move it (a plain drag doesn't move it, so it can't be moved by accident). Its spot, size and zoom are remembered for each character separately, so every character can keep its minimap in a different place |
 | **Lock minimap size** (in the **Dots** menu) | On by default: the minimap keeps the size you set and its edges can't be dragged. Untick it, drag an edge or corner to resize, then tick it again |
 | Hover / click a pin | Show the note's text / open that note on the full map |
 | **Ping** button | Flash where your party and alliance are for a few seconds (or press A three times fast on the controller) (only members whose dots are turned on in the minimap's Dots menu) |
