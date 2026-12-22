@@ -5,7 +5,6 @@ addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeho
 
 require 'common';
 local imgui    = require 'imgui';
-require('winsnap').install('mapnotes'); -- snap windows to the other addons' windows
 local settings = require 'settings';
 local chat     = require 'chat';
 local ffi      = require 'ffi';
@@ -667,6 +666,13 @@ local function BeforeWindow(key_str)
         local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
         if (mouse_x ~= nil) then
             local x, y = ClampToScreen(mouse_x - drag_hash.off_x, mouse_y - drag_hash.off_y, drag_hash.w, drag_hash.h);
+            -- Pulled onto the edges of nearby windows (ours and the other addons') and the screen.
+            -- (winsnap.lua, shared with xmacro, eventtracker and infomanager. Looked up here rather
+            -- than kept in a local: this file is close to Lua's limit of 200 top-level locals.)
+            local snap_ok, snap_mod = pcall(require, 'winsnap');
+            if (snap_ok and type(snap_mod) == 'table') then
+                x, y = snap_mod.Snap('mapnotes:' .. key_str, x, y, drag_hash.w, drag_hash.h);
+            end
             pcall(imgui.SetNextWindowPos, { x, y }, ImGuiCond_Always);
         end
         offscreen_fix_hash[key_str] = nil;
@@ -686,6 +692,9 @@ local function KeepOnScreen(key_str)
         local x, y = GetPair(imgui.GetWindowPos());
         local w, h = GetPair(imgui.GetWindowSize());
         if (x == nil or w == nil) then return; end
+        -- Tell winsnap where this window is, so other windows (any addon's) can snap to it.
+        local snap_ok, snap_mod = pcall(require, 'winsnap');
+        if (snap_ok and type(snap_mod) == 'table') then snap_mod.Publish('mapnotes:' .. key_str, x, y, w, h); end
         local mouse_down_bool = imgui.IsMouseDown(0);
 
         local drag_hash = window_drag_hash[key_str];
