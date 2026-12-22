@@ -240,7 +240,7 @@ The note editor lets you:
 | `/mn paths` | Show or hide recorded paths (their trail and pins) |
 | `/mn grid` | Show or hide your grid square above your arrow |
 | `/mn pad` | Turn the Xbox controller on the full map on or off |
-| `/mn clearmine` | Save your own notes to a backup file in the addon folder, then remove them (wiki notes stay) |
+| `/mn clearmine` | Save your own notes and recorded paths to a backup file in the addon folder, then remove them (wiki notes stay) |
 | `/mn restoremine` | Bring back the notes from the last backup |
 | `/mn search [text]` | Open the search window, optionally with text already typed |
 | `/mn wiki add expcamps` / `/mn wiki remove expcamps` | Add or remove the EXP camp notes (`cureburn`, `bstburn`, `bstsolo`, `coffers` or `clamming` for the other sets) |

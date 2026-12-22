@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.47';
+addon.version   = '2.48';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -119,8 +119,8 @@ local default_settings_hash = T{
     minimap_y   = nil,
     minimap_lock = true,    -- the minimap keeps its size; unlock it (Dots menu) to resize
     show_mobs   = true,     -- red dots for enemies near you (on both maps)
-    show_npcs   = true,     -- purple dots for NPCs near you
-    show_pcs    = true,     -- white dots for other players near you
+    show_npcs   = true,     -- green dots for NPCs near you
+    show_pcs    = true,     -- blue dots for other players near you
     show_paths  = true,     -- recorded paths (their trail and pins) on the maps
     show_mine   = true,     -- your own notes' pins on the maps
     -- zone_kinds[zone_str][kind] = true/false: show or hide a kind of pin on that map only
@@ -630,8 +630,6 @@ local function PopTextSize(pushed_bool)
     if (pushed_bool) then imgui.PopFont(); else imgui.SetWindowFontScale(1); end
 end
 
--- Keeps our window in front of every other ImGui window, other addons' too.
--- It waits while you're clicking or typing anywhere so it never steals a text box or a drag.
 -- Wraps BeginCombo results so we know when one of our dropdowns is open.
 local function ComboOpened(open_bool)
     if (open_bool) then state_hash.combo_open_bool = true; end
@@ -644,6 +642,8 @@ local function ChatInputOpen()
     return ok_bool and open_int ~= nil and open_int ~= 0 and open_int ~= false;
 end
 
+-- Keeps our window in front of every other ImGui window, other addons' too.
+-- It waits while you're clicking or typing anywhere so it never steals a text box or a drag.
 local function KeepOnTop()
     if (not config_hash.on_top) then return; end
     if (imgui.IsMouseDown(0) or imgui.IsMouseDown(1)) then return; end
@@ -728,7 +728,7 @@ local function KeepOnScreen(key_str)
     end);
 end
 
--- "Always on top", with "Hide XIUI and other overlays" under it (as in infoexporter).
+-- "Always on top", with "Hide XIUI and other overlays" under it.
 -- The overlay option only does anything while Always on top is on.
 local function DrawOnTopOption(id_str, compact_bool)
     local top_arr = { config_hash.on_top == true };
@@ -765,7 +765,7 @@ local function SetFontsVisible(visible_bool)
             font_mgr:SetHideObjects(not visible_bool);
         end
     end);
-    -- On-screen pictures (primitives) too, as infoexporter does.
+    -- On-screen pictures (primitives) too.
     pcall(function ()
         local prim_mgr = AshitaCore:GetPrimitiveManager();
         if (prim_mgr.SetVisible ~= nil) then
@@ -946,17 +946,14 @@ local map_entry_max_int  = 3000;
 local skip_floors_hash = {
     [2] = { [0] = true }, [29] = { [2] = true }, [30] = { [2] = true }, [44] = { [2] = true },
     [140] = { [15] = true }, [142] = { [0] = true }, [169] = { [3] = true }, [171] = { [0] = true },
-    [173] = { [0] = true }, [174] = { [0] = true }, [190] = { [1001] = true }, [191] = { [0] = true },
-    [205] = { [1015] = true, [1016] = true, [18] = true }, [226] = { [0] = true }, [242] = { [0] = true },
+    [173] = { [0] = true }, [174] = { [0] = true }, [191] = { [0] = true },
+    [205] = { [18] = true }, [226] = { [0] = true }, [242] = { [0] = true },
 };
 
 local me_color_arr       = { 1.00, 0.85, 0.10, 1.0 };
-local party_color_arr    = { 0.20, 0.85, 0.30, 1.0 };
-local alliance_color_arr = { 0.30, 0.80, 0.95, 1.0 };
-local outline_color_arr  = { 0.00, 0.00, 0.00, 0.9 };
-local floor_check_secs   = 0.25;
+local floor_check_secs   = 0.25;    -- how often to ask the game which floor someone is on
 local flash_secs         = 5;       -- how long a picked member's marker flashes
-local flash_color_arr    = { 1.00, 0.30, 0.90, 1.0 };    -- how often to ask the game which floor someone is on
+local flash_color_arr    = { 1.00, 0.30, 0.90, 1.0 };
 
 local pos_hash = {
     table_int    = nil,     -- address of the game's map table, 0 if not found
@@ -974,6 +971,18 @@ function pos_hash.Opt(key_str)
     if (pos_hash.ctx == 'mini') then v = config_hash['mini_' .. key_str]; end
     if (v == nil) then v = config_hash[key_str]; end
     return v;
+end
+-- A tooltip for text that may hold a percent sign (notes, wiki details). SetTooltip and
+-- TextColored can read their text as a format string, where a stray % prints garbage or worse.
+function pos_hash.Tip(text_str)
+    imgui.BeginTooltip();
+    imgui.TextUnformatted(text_str);
+    imgui.EndTooltip();
+end
+function pos_hash.PlainColored(color_arr, text_str)
+    imgui.PushStyleColor(ImGuiCol_Text, color_arr);
+    imgui.TextUnformatted(text_str);
+    imgui.PopStyleColor(1);
 end
 function pos_hash.SetOpt(key_str, value)
     config_hash[(pos_hash.ctx == 'mini') and ('mini_' .. key_str) or key_str] = value;
@@ -998,7 +1007,6 @@ local function GetMapTable()
     return pos_hash.table_int;
 end
 
--- The game's maps for one zone, sorted by floor id: { floor, west, east, south, north }.
 -- Which map picture each of the game's floors shows, where the order of the floor ids
 -- doesn't follow the pictures. Found by matching the remapster map DATs (read only)
 -- against the wiki pictures. Some zones have two floor ids that show the same picture.
@@ -1024,6 +1032,7 @@ local fixed_floor_pic_hash = {
     [238] = { [1] = 1 },
 };
 
+-- The game's maps for one zone, sorted by floor id: { floor, edges = { west, east, south, north } }.
 local function GetGameZoneMaps(zone_int)
     local table_int = GetMapTable();
     local maps_arr  = { };
@@ -1404,7 +1413,6 @@ function pos_hash.DrawEntities(draw_list, zone_str, floor_int, origin_x, origin_
     if (edges_arr == nil) then return nil; end
     local multi_bool = #FindMapFiles(zone_str) > 1;
     local entity = AshitaCore:GetMemoryManager():GetEntity();
-    local edge_int = ToColor(outline_color_arr);
     local color_hash = { };
     for key_str, color_arr in pairs(pos_hash.ent_colors) do color_hash[key_str] = ToColor(color_arr); end
     local now_num, tip_str = os.clock(), nil;
@@ -1503,8 +1511,7 @@ function pos_hash.OutlinedText(draw_list, x, y, text_str, color_int)
     draw_list:AddText({ x, y }, color_int, text_str);
 end
 
--- Your marker: a small, slim arrow with a sharp point so the way you face is easy to read,
--- a short faint beam ahead of it, and (if on) your grid square above it.
+-- Your marker, with (if on) your grid square above it.
 function pos_hash.DrawMe(draw_list, cx, cy, yaw_num, mx_num, my_num)
     -- The game's own marker: a teal teardrop pin with a light edge, its point the way you
     -- face and a dark dot in its round end.
@@ -1915,10 +1922,8 @@ local function DrawPeople(zone_str, floor_int, origin_x, origin_y, side_num)
     end
     -- What you're targeting: a ring around its dot.
     pcall(pos_hash.DrawTarget, draw_list, zone_str, floor_int, origin_x, origin_y, side_num);
-    if (tip_str ~= nil and imgui.IsWindowHovered()) then imgui.SetTooltip(tip_str); end
+    if (tip_str ~= nil and imgui.IsWindowHovered()) then pos_hash.Tip(tip_str); end
 end
-
--- Every zone id with at least one map picture. Looked up once, the first time it is needed.
 
 -- The selected note: a faint dashed line runs from you to it on the map.
 local target_color_arr = { 1.0, 1.0, 1.0, 1.0 };      -- dash core and labels
@@ -1958,29 +1963,6 @@ local function GetTargetInfo(zone_str)
     end
     return info;
 end
-
-local function DrawDashedLine(draw_list, x1, y1, x2, y2, color_int, edge_int)
-    local dx, dy = x2 - x1, y2 - y1;
-    local len_num = math.sqrt(dx * dx + dy * dy);
-    if (len_num < 1) then return; end
-    local dash_num, gap_num = 12, 7;
-    -- Dark border first, then the bright core on top.
-    for pass_int = 1, 2 do
-        local d_num = 0;
-        while (d_num < len_num) do
-            local e_num = math.min(d_num + dash_num, len_num);
-            local p1 = { x1 + dx * d_num / len_num, y1 + dy * d_num / len_num };
-            local p2 = { x1 + dx * e_num / len_num, y1 + dy * e_num / len_num };
-            if (pass_int == 1) then
-                draw_list:AddLine(p1, p2, edge_int, 6);
-            else
-                draw_list:AddLine(p1, p2, color_int, 3);
-            end
-            d_num = e_num + gap_num;
-        end
-    end
-end
-
 
 ---------------------------------------------------------------------------
 -- Walking routes. nav\<zone>.nav holds a walk graph made from the server's navmesh
@@ -2236,7 +2218,7 @@ local function DrawRoute(zone_str, floor_int, origin_x, origin_y, side_num, poin
     if (edges_arr == nil) then return false; end
     local multi_bool = #FindMapFiles(zone_str) > 1;
     local pts = { };
-    for k, pt in ipairs(points) do
+    for _, pt in ipairs(points) do
         local mx_num, my_num = WorldToMap(edges_arr, pt.x, pt.y);
         local here_bool = (not multi_bool) or pt.pic == floor_int or pt.pic == nil;
         table.insert(pts, { origin_x + mx_num * side_num, origin_y + my_num * side_num, skip = not here_bool, pic = pt.pic });
@@ -2291,23 +2273,16 @@ local function DrawTargetLine(zone_str, floor_int, origin_x, origin_y, side_num)
     end
     local ax, ay = origin_x + me_mx * side_num, origin_y + me_my * side_num;
     local bx, by = origin_x + t_mx * side_num, origin_y + t_my * side_num;
-    DrawDashedLine(draw_list, ax, ay, bx, by, color_int, edge_int);
+    DrawDashedPath(draw_list, { { ax, ay }, { bx, by } }, color_int, edge_int);
     if (me_ghost_bool) then
-        draw_list:AddCircle({ ax, ay }, 8, edge_int, 16, 5);
-        draw_list:AddCircle({ ax, ay }, 8, color_int, 16, 2.5);
-        local label_a = info.my_pic and ('you (map %d)'):fmt(info.my_pic) or 'you';
-        draw_list:AddText({ ax + 11, ay - 6 }, edge_int, label_a);
-        draw_list:AddText({ ax + 10, ay - 7 }, color_int, label_a);
+        DrawRingLabel(draw_list, ax, ay, info.my_pic and ('you (map %d)'):fmt(info.my_pic) or 'you', color_int, edge_int);
     end
     if (t_ghost_bool) then
-        draw_list:AddCircle({ bx, by }, 8, edge_int, 16, 5);
-        draw_list:AddCircle({ bx, by }, 8, color_int, 16, 2.5);
-        local label_b = info.pic and ('note (map %d)'):fmt(info.pic) or 'note (map not known yet)';
-        draw_list:AddText({ bx + 11, by - 6 }, edge_int, label_b);
-        draw_list:AddText({ bx + 10, by - 7 }, color_int, label_b);
+        DrawRingLabel(draw_list, bx, by, info.pic and ('note (map %d)'):fmt(info.pic) or 'note (map not known yet)', color_int, edge_int);
     end
 end
 
+-- Every zone id with at least one map picture. Looked up once, the first time it is needed.
 local function GetMapZones()
     if (state_hash.map_zones_arr ~= nil) then return state_hash.map_zones_arr; end
     local zones_arr = { };
@@ -2465,7 +2440,6 @@ local function SetFontSize(size_int)
     Save();
 end
 
--- Opens a zone's map, optionally jumping to one note's floor and flashing it.
 ---------------------------------------------------------------------------
 -- Wiki note sets (EXP camps, coffer spots) from guides.lua
 ---------------------------------------------------------------------------
@@ -2545,7 +2519,7 @@ local function AddGuide(key_str)
     return count_int;
 end
 
--- Adds any set that was never added (or removed) before. Runs once per character.
+-- Adds any set that was never added (or removed) before.
 local function AddNewGuides()
     for _, key_str in ipairs(guide_order_arr) do
         local guide_hash = GetGuides()[key_str];
@@ -2570,9 +2544,6 @@ local function CountPending(zone_str, guesses_bool)
     return count_int;
 end
 
--- Puts notes saved as game positions onto their map picture and floor.
--- Single-picture zones work from anywhere; for zones with floors the game is asked
--- which floor a spot is on, which only works while you're in that zone.
 -- Wiki notes tied to a game NPC (clamming points) follow that NPC when it's loaded near
 -- you: if it has moved, the note takes its new spot and is placed again.
 local track_last_num = 0;
@@ -2601,6 +2572,9 @@ local function TrackNpcNotes(zone_str)
     end);
 end
 
+-- Puts notes saved as game positions onto their map picture and floor.
+-- Single-picture zones work from anywhere; for zones with floors the game is asked
+-- which floor a spot is on, which only works while you're in that zone.
 local function PlacePendingNotes(zone_str)
     if (zone_str == nil or state_hash.zones[zone_str] == nil) then return; end
     local now_num = os.clock();
@@ -2677,11 +2651,14 @@ local function BackupAndClearMine()
                         '-- Bring them back with /mn restoremine', 'return {' };
     local count_int = 0;
     for zone_str, notes_hash in pairs(state_hash.zones) do
-        for id_str, note_hash in pairs(notes_hash) do
+        for _, note_hash in pairs(notes_hash) do
             if (note_hash.guide == nil) then
-                table.insert(lines_arr, ('    { zone = %q, text = %q, mx = %.5f, my = %.5f, floor = %d, shown = %s, size = %d },'):fmt(
-                    zone_str, note_hash.text or '', note_hash.mx or 0.5, note_hash.my or 0.5,
-                    note_hash.floor or 1, tostring(note_hash.shown == true), note_hash.size or 0));
+                -- The whole note: recorded paths, pin colors and "only this character" too.
+                local item_hash = { zone = zone_str };
+                for k, v in pairs(note_hash) do item_hash[k] = v; end
+                local out_arr = { };
+                state_hash.share.Ser(item_hash, out_arr);
+                table.insert(lines_arr, '    ' .. table.concat(out_arr) .. ',');
                 count_int = count_int + 1;
             end
         end
@@ -2722,27 +2699,17 @@ local function RestoreMine()
     local ok_bool, list_arr = pcall(dofile, path_str);
     if (not ok_bool or type(list_arr) ~= 'table') then Log('Could not read ' .. path_str); return; end
     for _, item_hash in ipairs(list_arr) do
+        local note_hash = T{ };
+        for k, v in pairs(item_hash) do if (k ~= 'zone') then note_hash[k] = v; end end
         state_hash.zones[item_hash.zone] = state_hash.zones[item_hash.zone] or T{ };
-        state_hash.zones[item_hash.zone][tostring(state_hash.share.data.next_id)] = T{
-            text = item_hash.text, mx = item_hash.mx, my = item_hash.my, floor = item_hash.floor,
-            shown = item_hash.shown, size = item_hash.size,
-        };
+        state_hash.zones[item_hash.zone][tostring(state_hash.share.data.next_id)] = note_hash;
         state_hash.share.data.next_id = state_hash.share.data.next_id + 1;
     end
     Save();
     Log(('Restored %d notes from %s'):fmt(#list_arr, path_str));
 end
 
--- Asked for once (December 2026): clear the old hand-made notes, keeping a backup.
-local function ClearMineOnce()
-    if (config_hash.cleared_mine_once) then return; end
-    local result = BackupAndClearMine();
-    if (result ~= nil) then
-        config_hash.cleared_mine_once = true;
-        Save();
-    end
-end
-
+-- Opens a zone's map, optionally jumping to one note's floor and flashing it.
 local function ShowZoneMap(zone_str, id_str)
     if (zone_str == nil) then return; end
     local note_hash = id_str ~= nil and GetNotes(zone_str)[id_str] or nil;
@@ -3322,7 +3289,6 @@ local function DrawViewerNotePicker(zone_str, floors_int)
     return picked_str;
 end
 
--- The map window: any zone's map picture with a pin per note.
 ---------------------------------------------------------------------------
 -- NM timers: time of death (ToD) for notorious monsters and their placeholders (PH)
 ---------------------------------------------------------------------------
@@ -3657,7 +3623,7 @@ local function NmTick()
                 entry.kind == 'lottery' and 'it can pop again from its placeholder now.' or 'its spawn window is open now!'));
         end
         if (entry ~= nil and rec.watch and entry.phr ~= nil and rec.ph ~= nil) then
-            for id_int, at_int in pairs(rec.ph) do
+            for _, at_int in pairs(rec.ph) do
                 local left_num = at_int + entry.phr - now_int;
                 if (left_num <= 30 and left_num > -5 and (rec.phalerted or 0) < at_int) then
                     rec.phalerted = now_int;
@@ -3709,8 +3675,7 @@ local function NmTooltip(entry, rec)
         table.insert(lines_arr, 'Wiki:');
         for _, line_str in ipairs(entry.info) do table.insert(lines_arr, '  ' .. line_str); end
     end
-    -- ImGui reads tooltips as format strings, so no percent signs.
-    imgui.SetTooltip((table.concat(lines_arr, '\n'):gsub('%%', ' percent')));
+    pos_hash.Tip(table.concat(lines_arr, '\n'));
 end
 
 local function DrawNmWindow()
@@ -3759,7 +3724,7 @@ local function DrawNmWindow()
                     or (entry.phname or ''):lower():find(query_str, 1, true) ~= nil;
             end
             if (want_bool) then
-                local status_str, color_arr, due_num, ph_str, ph_due = NmStatus(entry, now_int);
+                local status_str, color_arr, due_num, ph_str = NmStatus(entry, now_int);
                 table.insert(rows_arr, { entry = entry, rec = rec, zone_str = zone_names_str, status = status_str, color = color_arr,
                     ph = ph_str, sort = (rec.watch and 0 or 1) * 1e10 + (due_num or (rec.tod and 1e8 or 1e9)) });
             end
@@ -3772,7 +3737,7 @@ local function DrawNmWindow()
         imgui.Separator();
         if (#rows_arr == 0) then
             imgui.TextDisabled(nm_hash.show_str == 'zone' and 'No NMs with timers in this zone.' or
-                (nm_hash.show_str == 'tracked' and 'Nothing tracked yet. Kill an NM or its placeholder, or press "ToD now".' or 'No NMs match.'));
+                (nm_hash.show_str == 'tracked' and 'Nothing tracked yet. Kill an NM or its placeholder, or press ToD.' or 'No NMs match.'));
         end
         local col_zone, col_status, col_ph, col_btn = 200, 340, 560, 690;
         if (#rows_arr > 0) then
@@ -3864,6 +3829,7 @@ local function DrawNmWindow()
     imgui.End();
 end
 
+-- The map window: any zone's map picture with a pin per note.
 local function DrawViewer()
     if (not state_hash.viewer_open_bool[1]) then return; end
     local zone_str = state_hash.viewer_zone_str;
@@ -3915,7 +3881,7 @@ local function DrawViewer()
         imgui.SameLine();
         imgui.TextDisabled('(?)');
         if (imgui.IsItemHovered()) then
-            imgui.SetTooltip('Click a pin to show or hide its note.\nDrag a pin to move it.\nRight-click a pin or click a note to edit it.\nDouble-click the map to add a note there.');
+            imgui.SetTooltip('Click a pin to show or hide its note.\nDrag a pin to move it.\nRight-click a pin for its menu.\nClick a note\'s text to edit it.\nDouble-click the map to add a note there.');
         end
         imgui.SameLine();
         DrawOnTopOption('viewer', true);
@@ -3995,7 +3961,7 @@ local function DrawViewer()
             if (#files_arr > 1 and target_info.pic ~= nil and target_info.pic ~= my_pic_int) then
                 where_str = where_str .. ('   on map %d (you: map %s)'):fmt(target_info.pic, tostring(my_pic_int or '?'));
             end
-            imgui.TextColored(target_color_arr, ('Line to: %s   %s'):fmt(name_str, where_str));
+            pos_hash.PlainColored(target_color_arr, ('Line to: %s   %s'):fmt(name_str, where_str));
             imgui.SameLine();
             if (imgui.SmallButton('Clear line##mapnotes_clear_target')) then SetTarget(nil); end
         end
@@ -4070,7 +4036,7 @@ local function DrawViewer()
         end
 
         local tex_hash = files_arr[floor_int] ~= nil and LoadTexture(files_arr[floor_int]) or nil;
-        -- Which pin or dot is which; untick one to hide that kind on both maps.
+        -- Which pin or dot is which; untick one to hide it (pins: on this zone's map only).
         pos_hash.DrawDotToggles('viewer', true, zone_str);
 
         local pending_int = CountPending(zone_str);
@@ -4291,7 +4257,7 @@ local function DrawViewer()
                         local tip_str = note_hash.text ~= '' and note_hash.text or '(empty)';
                         if (note_hash.seen ~= nil) then tip_str = tip_str .. '\nLast seen here: ' .. note_hash.seen; end
                         if (note_hash.moved ~= nil) then tip_str = tip_str .. '\nMoved: ' .. note_hash.moved; end
-                        imgui.SetTooltip(tip_str);
+                        pos_hash.Tip(tip_str);
                     end
                 end
             end
@@ -4306,7 +4272,7 @@ local function DrawViewer()
                 if (menu_note_hash == nil) then
                     imgui.CloseCurrentPopup();
                 else
-                    imgui.TextDisabled(((menu_note_hash.text or ''):gsub('%s+', ' '):sub(1, 40)));
+                    pos_hash.PlainColored({ 0.5, 0.5, 0.5, 1.0 }, ((menu_note_hash.text or ''):gsub('%s+', ' '):sub(1, 40)));
                     imgui.Separator();
                     if (imgui.Selectable('Edit note##mapnotes_menu_edit')) then edit_str = state_hash.menu_id_str; end
                     if (imgui.Selectable((menu_note_hash.shown and 'Hide text' or 'Show text') .. '##mapnotes_menu_show')) then
@@ -4523,7 +4489,7 @@ local function DrawMinimap()
                                 open_id_str = id_str;
                             end
                             if (imgui.IsItemHovered()) then
-                                imgui.SetTooltip((note_hash.text ~= '' and note_hash.text or '(empty)') .. '\n(click to open it on the full map)');
+                                pos_hash.Tip((note_hash.text ~= '' and note_hash.text or '(empty)') .. '\n(click to open it on the full map)');
                             end
                         end
                     end
@@ -4655,7 +4621,7 @@ local function DrawSearchWindow()
                 if (imgui.Selectable(('%s  -  %s##mapnotes_sr_%s_%s'):fmt(item_hash.zone_name, text_str, item_hash.zone_str, item_hash.id_str), false)) then
                     open_hash = item_hash;
                 end
-                if (imgui.IsItemHovered()) then imgui.SetTooltip(note_hash.text ~= '' and note_hash.text or '(empty)'); end
+                if (imgui.IsItemHovered()) then pos_hash.Tip(note_hash.text ~= '' and note_hash.text or '(empty)'); end
             end
         end
         imgui.EndChild();
@@ -4955,7 +4921,7 @@ local function ShowHelp()
     Log('/mn add [text]     - add a note in this zone');
     Log('/mn rec            - record your path as a note (also the Record path button); a dot every 2 s while you move');
     Log('   /mn rec mark [what to do] - mark your target (NPC, door, ???) or your spot   /mn rec undo - remove the last mark');
-    Log('   /mn rec name <text> | details <text> | color <color> | pause | save | cancel');
+    Log('   /mn rec name <text> | details <text> | color <color> | pause | resume | save | cancel');
     Log('/mn show|hide      - show or hide every note in this zone');
     Log('/mn size <8-48>    - set the note text size');
     Log('/mn autoopen       - toggle using this map instead of the game map');
@@ -4974,6 +4940,7 @@ local function ShowHelp()
     Log('/mn follow         - toggle keeping the map centered on you');
     Log('/mn far            - toggle asking the server where far-away party members are');
     Log('/mn route          - toggle the line to a note following walkable paths');
+    Log('/mn ping           - toggle the party ping when the full map opens');
     Log('/mn typing         - toggle hiding Map Notes windows while you type in chat');
     Log('/mn where          - print your floor and map spot (troubleshooting)');
     Log('/mn menu           - print the open menu name (troubleshooting)');
@@ -4982,7 +4949,6 @@ end
 ---------------------------------------------------------------------------
 -- Entry Point
 ---------------------------------------------------------------------------
--- Notes are shared by all characters (ClearMineOnce, a one-time cleanup from v2.11, no longer runs).
 do
     local ok_bool, err = pcall(state_hash.share.LoadAll);
     if (not ok_bool) then Log('Could not load the shared notes: ' .. tostring(err)); end
@@ -5064,8 +5030,7 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         if (sub_str == 'mark' or sub_str == 'npc' or sub_str == 'door') then
             RecMark(rest_str);
         elseif (sub_str == 'pause' or sub_str == 'resume') then
-            rec_hash.paused_bool = (sub_str == 'pause') and true or not rec_hash.paused_bool;
-            if (sub_str == 'resume') then rec_hash.paused_bool = false; end
+            rec_hash.paused_bool = (sub_str == 'pause');
             Log('Recording ' .. (rec_hash.paused_bool and 'paused' or 'resumed'));
         elseif (sub_str == 'color' or sub_str == 'colour') then
             if (color_str == nil) then
