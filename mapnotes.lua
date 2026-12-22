@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.40';
+addon.version   = '2.41';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1212,7 +1212,7 @@ local function GetPeople(zone_str, only_me_bool)
                     if (x_num ~= 0 or y_num ~= 0) then
                         added_bool = true;
                         table.insert(people_arr, {
-                            name = party:GetMemberName(i), kind = kind_str,
+                            name = party:GetMemberName(i), kind = kind_str, trust = index_int >= 0x700,
                             x = x_num, y = y_num, z = entity:GetLocalPositionZ(index_int),
                             yaw = entity:GetLocalPositionYaw(index_int),
                         });
@@ -1599,8 +1599,8 @@ function pos_hash.DrawDotToggles(id_str, flow_bool, zone_str)
     local g, s = Flag('show_mobs');         Add('Enemies', pos_hash.ent_colors.mob, g, s);
     g, s = Flag('show_npcs');         Add('NPCs', pos_hash.ent_colors.npc, g, s);
     g, s = Flag('show_pcs');          Add('Players', pos_hash.ent_colors.pc, g, s, 'Other players near you (not in your party).');
-    g, s = Flag('show_party');        Add('Party', party_color_arr, g, s);
-    g, s = Flag('show_alliance');     Add('Alliance', alliance_color_arr, g, s);
+    g, s = Flag('show_party');        Add('Party', pos_hash.ent_colors.pc, g, s, 'Party members: blue dots for players, green for Trusts.');
+    g, s = Flag('show_alliance');     Add('Alliance', pos_hash.ent_colors.pc, g, s);
     g, s = Flag('grid_on_me');        Add('Grid above me', pos_hash.GridColor(), g, s, 'Show your grid square (like J-6) above your arrow.').style = true;
 
     for i, item in ipairs(items_arr) do
@@ -1768,9 +1768,10 @@ local function DrawPeople(zone_str, floor_int, origin_x, origin_y, side_num)
                     -- Facing: yaw 0 is east and turns toward south, which is down on the map.
                     pos_hash.DrawMe(draw_list, cx, cy, who_hash.yaw, mx_num, my_num);
                 else
-                    local color_arr = who_hash.kind == 'party' and party_color_arr or alliance_color_arr;
-                    draw_list:AddCircleFilled({ cx, cy }, 5, ToColor(color_arr), 12);
-                    draw_list:AddCircle({ cx, cy }, 5, ToColor(outline_color_arr), 12, 1.5);
+                    -- Party and alliance members are small dots like everyone else on the game's map:
+                    -- blue for players, green for Trusts.
+                    local color_arr = who_hash.trust and pos_hash.ent_colors.npc or pos_hash.ent_colors.pc;
+                    draw_list:AddCircleFilled({ cx, cy }, 2.2, ToColor(color_arr), 8);
                 end
                 -- Picked in the party list: pulsing rings for a few seconds.
                 local flash_hash = state_hash.flash_hash;

@@ -97,8 +97,8 @@ Around you, dots show what the game has loaded nearby, like the game's own map: 
 | --- | --- |
 | **Find me** | Switch to your floor and scroll the map to you |
 | **Follow me** | Keep the map on your floor and centered on you as you move |
-| **Party** checkbox | Show party members as green dots (on by default) |
-| **Alliance** checkbox | Show alliance members as light blue dots (off by default) |
+| **Party** checkbox | Show party members (on by default): small blue dots for players, green for Trusts, like the game's map |
+| **Alliance** checkbox | Show alliance members as small blue dots (off by default) |
 | **Party locations** | Open a list of everyone in your party and alliance: their zone, map grid square (like `H-8`), X/Y/Z position, map floor, and how far they are from you. Click a name to open that zone's map at their spot and make their marker flash for a few seconds (it shows even if their Party or Alliance dots are turned off) |
 
 Under the buttons, the map shows your own coordinates as they change: your grid square, X, Y and Z, and which map you're on in zones with several. Hover over a dot or the arrow to see the name. Party and alliance members show anywhere in your zone. Nearby members come from the characters loaded on your screen; for those farther away, mapnotes asks the server where they are every few seconds while the map or the party list is open, the same request the game's own map sends. Far-away positions refresh every few seconds instead of every frame. Type `/mn far` to turn the request off, which limits dots to nearby members. Members in other zones aren't shown on your zone's map.
