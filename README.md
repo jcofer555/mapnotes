@@ -70,18 +70,9 @@ In the map window:
 
 ### Xbox controller on the full map
 
-While the full map is open, the controller works it like the game's own map (turn it off with the **Controller** checkbox or `/mn pad`). The sticks stay with the game, so you can keep walking and turning the camera with the map open; if Follow me is on, the map moves with you.
+While the full map is open, **LT** and **RT** flip to the previous / next map of the zone in zones with more than one map (turn it off with the **Controller** checkbox or `/mn pad`). The triggers don't reach the game while the full map is open; every other button and both sticks stay with the game as usual.
 
-| Button | What it does |
-| --- | --- |
-| D-pad | Scroll the map. It pauses Follow me for a few seconds |
-| RT / LT | Zoom in / out |
-| LB / RB | Previous / next map of the zone |
-| A | Find me: your floor, scrolled to you |
-| A three times fast | Ping your party and alliance again. This also works with only the minimap showing (it pings the minimap, and A still reaches the game) |
-| X | Follow me on / off |
-| Y | Fit the map to the screen |
-| B | Close the map |
+**B** closing the map is a separate setting (the B checkbox in the manager).
 
 Your own pins are red when the note is hidden and blue when it's shown. Wiki pins have a color per set: EXP camps green, cure burn camps cyan, BST burn camps purple, BST solo camps pink, coffer spots orange and clamming points brown. They keep their color and get a white ring when the note is open. Wiki pins can't be dragged, so they stay where the wiki puts them. Any pin turns gold for a few seconds after you pick it. A legend under the map buttons shows which is which.
 
@@ -99,7 +90,7 @@ A small map that can stay open all the time. It's on by default and shows the zo
 | **Shift** + drag the minimap | Move it (a plain drag doesn't move it, so it can't be moved by accident). Its spot, size and zoom are remembered for each character separately, so every character can keep its minimap in a different place |
 | **Lock minimap size** (in the **Dots** menu) | On by default: the minimap keeps the size you set and its edges can't be dragged. Untick it, drag an edge or corner to resize, then tick it again |
 | Hover / click a pin | Show the note's text / open that note on the full map |
-| **Ping** button | Flash where your party and alliance are for a few seconds (or press A three times fast on the controller) (only members whose dots are turned on in the minimap's Dots menu) |
+| **Ping** button | Flash where your party and alliance are for a few seconds (only members whose dots are turned on in the minimap's Dots menu) |
 | **Dots** button | Choose what shows (and lock the minimap's size): enemies, NPCs, players, party, alliance, recorded paths, the wiki sets, and your grid square above your arrow |
 | **x** button | Turn the minimap off. `/mn mini` turns it back on |
 

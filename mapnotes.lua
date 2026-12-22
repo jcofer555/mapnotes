@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.51';
+addon.version   = '2.52';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1720,17 +1720,15 @@ function pos_hash.DrawDotToggles(id_str, flow_bool, zone_str)
 end
 
 -- Xbox controller on the full map, like the game's own map:
--- D-pad scrolls, the triggers zoom, LB / RB flip
--- between the zone's maps, A finds you, X turns Follow me on or off, Y fits the map to
--- the screen, B closes. While the full map is open those inputs don't reach the game;
--- the sticks always do, so you can still walk and turn the camera with the map open.
+-- only LT / RT, which flip to the previous / next map of the zone. While the full map is
+-- open the triggers don't reach the game; every other button and the sticks always do.
 pcall(ffi.cdef, [[
     typedef struct { uint16_t wButtons; uint8_t bLeftTrigger; uint8_t bRightTrigger;
                      int16_t sThumbLX; int16_t sThumbLY; int16_t sThumbRX; int16_t sThumbRY; } mapnotes_pad_t;
     typedef struct { uint32_t dwPacketNumber; mapnotes_pad_t Gamepad; } mapnotes_xstate_t;
 ]]);
 pos_hash.pad = { lx = 0, ly = 0, zoom = 0, prev = 0, active = false };
-pos_hash.pad_used_buttons = 0x0001 + 0x0002 + 0x0004 + 0x0008 + 0x0100 + 0x0200 + 0x1000 + 0x4000 + 0x8000;
+pos_hash.pad_used_buttons = 0;     -- no buttons are taken from the game (only the triggers)
 
 function pos_hash.PadActive()
     return config_hash.pad_map and state_hash.viewer_open_bool[1] and not state_hash.typing_bool and not ChatInputOpen();
@@ -1769,41 +1767,23 @@ end
 
 function pos_hash.PadState(e)
     local pad = pos_hash.pad;
-    if (e.state ~= nil and not ChatInputOpen()) then
-        local a_bool = bit.band(tonumber(ffi.cast('mapnotes_xstate_t*', e.state).Gamepad.wButtons) or 0, 0x1000) ~= 0;
-        if (a_bool and not pad.a_down) then pos_hash.APress(); end
-        pad.a_down = a_bool;
-    end
+    pad.lx, pad.ly, pad.zoom = 0, 0, 0;
     if (not pos_hash.PadActive() or e.state == nil) then
-        pad.active, pad.lx, pad.ly, pad.zoom, pad.prev = false, 0, 0, 0, 0;
+        pad.active, pad.lt_down, pad.rt_down = false, false, false;
         return;
     end
+    -- Only LT and RT: previous / next map of the zone (each pull counts once).
+    -- Everything else on the controller stays with the game.
     local g = ffi.cast('mapnotes_xstate_t*', e.state).Gamepad;
-    local buttons_int = tonumber(g.wButtons) or 0;
-    -- The sticks stay with the game (move and look around while the map is open);
-    -- the D-pad scrolls the map.
-    local lx, ly = 0, 0;
-    if (bit.band(buttons_int, 0x0001) ~= 0) then ly = 1; end     -- D-pad up
-    if (bit.band(buttons_int, 0x0002) ~= 0) then ly = -1; end    -- down
-    if (bit.band(buttons_int, 0x0004) ~= 0) then lx = -1; end    -- left
-    if (bit.band(buttons_int, 0x0008) ~= 0) then lx = 1; end     -- right
-    local zoom_num = 0;
-    local trig_num = ((tonumber(g.bRightTrigger) or 0) - (tonumber(g.bLeftTrigger) or 0)) / 255;
-    if (math.abs(trig_num) > 0.15) then zoom_num = zoom_num + trig_num; end
-    pad.active, pad.lx, pad.ly, pad.zoom = true, lx, ly, Clamp(zoom_num, -1, 1);
-    -- Buttons act once per press.
-    local pressed_int = bit.band(buttons_int, bit.bnot(pad.prev or 0));
-    pad.prev = buttons_int;
-    if (bit.band(pressed_int, 0x0100) ~= 0) then pad.floor_step = (pad.floor_step or 0) - 1; end    -- LB
-    if (bit.band(pressed_int, 0x0200) ~= 0) then pad.floor_step = (pad.floor_step or 0) + 1; end    -- RB
-    if (bit.band(pressed_int, 0x1000) ~= 0) then pad.find_bool = true; end                          -- A
-    if (bit.band(pressed_int, 0x4000) ~= 0) then pad.follow_bool = true; end                        -- X
-    if (bit.band(pressed_int, 0x8000) ~= 0) then pad.fit_bool = true; end                           -- Y
-    -- Keep the buttons and triggers the map uses from the game (the sticks still reach it).
+    local lt_bool = (tonumber(g.bLeftTrigger) or 0) > 128;
+    local rt_bool = (tonumber(g.bRightTrigger) or 0) > 128;
+    if (lt_bool and not pad.lt_down) then pad.floor_step = (pad.floor_step or 0) - 1; end
+    if (rt_bool and not pad.rt_down) then pad.floor_step = (pad.floor_step or 0) + 1; end
+    pad.active, pad.lt_down, pad.rt_down = true, lt_bool, rt_bool;
+    -- Keep the triggers from the game while the map is open.
     if (e.state_modified ~= nil) then
         local m = ffi.cast('mapnotes_xstate_t*', e.state_modified).Gamepad;
         m.bLeftTrigger, m.bRightTrigger = 0, 0;
-        m.wButtons = bit.band(tonumber(m.wButtons) or 0, bit.bnot(pos_hash.pad_used_buttons));
     end
 end
 
@@ -3971,9 +3951,8 @@ local function DrawViewer()
         end
         if (imgui.IsItemHovered()) then
             imgui.SetTooltip('Use an Xbox controller on this map while it is open, like the game map:\n'
-                .. 'D-pad: scroll the map\nRT / LT: zoom in / out\n'
-                .. 'LB / RB: previous / next map of the zone\nA: find me   X: Follow me on/off   Y: fit to screen   B: close\n'
-                .. 'The sticks still move your character and camera while the map is open.');
+                .. 'LT / RT: previous / next map of the zone (in zones with more than one map)\n'
+                .. 'All other buttons and the sticks stay with the game.');
         end
         imgui.SameLine();
         if (imgui.Button('Party locations')) then
@@ -5261,8 +5240,7 @@ end);
 -- XInput button 13 is B on Xbox controllers (same numbering tCrossBar uses).
 local xinput_b_int = 13;
 ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
-    if (e.button == 12 and e.state == 1 and not ChatInputOpen()) then pcall(pos_hash.APress); end
-    -- Buttons the full map uses (D-pad, LB, RB, A, X, Y) don't reach the game while it's open.
+    -- Buttons listed in pad_used_buttons (none now) don't reach the game while the full map is open.
     if (e.button ~= xinput_b_int and type(e.button) == 'number' and e.button >= 0 and e.button < 16
         and bit.band(pos_hash.pad_used_buttons, bit.lshift(1, e.button)) ~= 0 and pos_hash.PadActive()) then
         e.blocked = true;
