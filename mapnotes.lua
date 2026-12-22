@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.45';
+addon.version   = '2.46';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1722,6 +1722,23 @@ end
 
 function pos_hash.PadState(e)
     local pad = pos_hash.pad;
+    -- A three times fast pings your party and alliance again: on the full map when it's
+    -- open, otherwise on the minimap (there A still reaches the game as usual).
+    if (e.state ~= nil and not ChatInputOpen()) then
+        local a_bool = bit.band(tonumber(ffi.cast('mapnotes_xstate_t*', e.state).Gamepad.wButtons) or 0, 0x1000) ~= 0;
+        if (a_bool and not pad.a_down) then
+            local now_num = os.clock();
+            pad.a_times = pad.a_times or { };
+            table.insert(pad.a_times, now_num);
+            while (#pad.a_times > 3) do table.remove(pad.a_times, 1); end
+            if (#pad.a_times == 3 and now_num - pad.a_times[1] <= 0.9) then
+                pad.a_times = { };
+                pos_hash.ping_hash = pos_hash.ping_hash or { };
+                pos_hash.ping_hash[state_hash.viewer_open_bool[1] and 'full' or 'mini'] = now_num + 3;
+            end
+        end
+        pad.a_down = a_bool;
+    end
     if (not pos_hash.PadActive() or e.state == nil) then
         pad.active, pad.lx, pad.ly, pad.zoom, pad.prev = false, 0, 0, 0, 0;
         return;

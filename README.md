@@ -63,6 +63,7 @@ While the full map is open, the controller works it like the game's own map (tur
 | RT / LT | Zoom in / out |
 | LB / RB | Previous / next map of the zone |
 | A | Find me: your floor, scrolled to you |
+| A three times fast | Ping your party and alliance again. This also works with only the minimap showing (it pings the minimap, and A still reaches the game) |
 | X | Follow me on / off |
 | Y | Fit the map to the screen |
 | B | Close the map |
@@ -81,7 +82,7 @@ A small map that can stay open all the time. It's on by default and shows the zo
 | Drag the minimap | Move it. Its spot, size and zoom are remembered |
 | **Lock minimap size** (in the **Dots** menu) | On by default: the minimap keeps the size you set and its edges can't be dragged. Untick it, drag an edge or corner to resize, then tick it again |
 | Hover / click a pin | Show the note's text / open that note on the full map |
-| **Ping** button | Flash where your party and alliance are for a few seconds (only members whose dots are turned on in the minimap's Dots menu) |
+| **Ping** button | Flash where your party and alliance are for a few seconds (or press A three times fast on the controller) (only members whose dots are turned on in the minimap's Dots menu) |
 | **Dots** button | Choose what shows (and lock the minimap's size): enemies, NPCs, players, party, alliance, recorded paths, the wiki sets, and your grid square above your arrow |
 | **x** button | Turn the minimap off. `/mn mini` turns it back on |
 
