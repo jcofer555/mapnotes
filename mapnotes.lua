@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.49';
+addon.version   = '2.50';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -4405,8 +4405,12 @@ local function DrawMinimap()
     -- Locked (the default): the size you set is kept every frame and the edges can't be dragged.
     local lock_bool = config_hash.minimap_lock ~= false;
     imgui.SetNextWindowSize({ config_hash.minimap_w or 230, config_hash.minimap_h or 250 }, lock_bool and ImGuiCond_Always or ImGuiCond_Appearing);
+    -- Each character keeps its own minimap spot (it's in that character's settings). After a
+    -- character change the minimap jumps to the new character's spot instead of keeping the old one.
+    local char_moved_bool = pos_hash.mini_char_changed == true;
+    pos_hash.mini_char_changed = false;
     if (config_hash.minimap_x ~= nil and config_hash.minimap_y ~= nil) then
-        imgui.SetNextWindowPos({ config_hash.minimap_x, config_hash.minimap_y }, ImGuiCond_Appearing);
+        imgui.SetNextWindowPos({ config_hash.minimap_x, config_hash.minimap_y }, char_moved_bool and ImGuiCond_Always or ImGuiCond_Appearing);
     end
     if (imgui.SetNextWindowSizeConstraints ~= nil) then
         imgui.SetNextWindowSizeConstraints({ 140, 150 }, { 900, 900 });
@@ -4425,7 +4429,7 @@ local function DrawMinimap()
         -- Remember where it is and how big, for next time.
         local win_x, win_y = GetPair(imgui.GetWindowPos());
         local win_w, win_h = GetPair(imgui.GetWindowSize());
-        if (win_x ~= nil and (win_x ~= config_hash.minimap_x or win_y ~= config_hash.minimap_y)) then
+        if (not char_moved_bool and win_x ~= nil and (win_x ~= config_hash.minimap_x or win_y ~= config_hash.minimap_y)) then
             config_hash.minimap_x, config_hash.minimap_y = win_x, win_y;
             state_hash.dirty_bool = true;
         end
@@ -4554,6 +4558,13 @@ local function DrawMinimap()
                 -- Double-click the map: full map.
                 local any_hovered_bool = imgui.IsAnyItemHovered ~= nil and imgui.IsAnyItemHovered() or false;
                 if (imgui.IsWindowHovered() and not any_hovered_bool and imgui.IsMouseDoubleClicked(0)) then full_bool = true; end
+                -- Press and drag anywhere on the map (not on a pin) to move the minimap.
+                if (imgui.IsWindowHovered() and not any_hovered_bool and imgui.IsMouseClicked(0) and win_x ~= nil and win_w ~= nil) then
+                    local mouse_x, mouse_y = GetPair(imgui.GetMousePos());
+                    if (mouse_x ~= nil) then
+                        window_drag_hash['minimap'] = { off_x = mouse_x - win_x, off_y = mouse_y - win_y, w = win_w, h = win_h };
+                    end
+                end
 
                 -- End on an item inside the view so the map area never scrolls.
                 imgui.SetCursorScreenPos({ view_x, view_y });
@@ -5013,6 +5024,7 @@ settings.register('settings', 'settings_update', function (new_hash)
         -- The last character's shared notes are written before switching.
         pcall(state_hash.share.Write);
         config_hash = new_hash;
+        pos_hash.mini_char_changed = true;      -- the minimap moves to this character's spot
         state_hash.view_zone_str = nil;
         state_hash.edit_hash = nil;
         state_hash.dirty_bool = false;
