@@ -55,7 +55,7 @@ In the map window:
 | Double-click an empty spot on the map | Add a note there |
 | **Add note** button | Add a note near the middle of the map |
 | **Show all notes** / **Hide all notes** | Show or hide the text of every note in the zone. Recorded paths are left alone |
-| **Recorded paths** | Shows only in zones with paths you saved with Record path. Shows or hides those paths (trails, start pins and marks) in this zone |
+| **Path notes** | Shows only in zones with paths you saved with Record path. Shows or hides those paths' notes (start pins and marks) in this zone. Their dots are under **Recorded paths** in the map's options |
 | Zone dropdown | Switch to any zone that has a map or notes. Type in the search box to filter the list |
 | Notes dropdown | Jump to a note. It switches to the note's floor, highlights it and shows its text |
 | Arrow buttons | Flip between floors in zones with more than one map |

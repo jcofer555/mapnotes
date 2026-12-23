@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.58';
+addon.version   = '2.59';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -121,7 +121,8 @@ local default_settings_hash = T{
     show_mobs   = true,     -- red dots for enemies near you (on both maps)
     show_npcs   = true,     -- green dots for NPCs near you
     show_pcs    = true,     -- blue dots for other players near you
-    show_paths  = true,     -- recorded paths (their trail and pins) on the maps
+    show_paths  = true,     -- recorded paths' notes (start pins and marks) on the maps
+    show_trails = true,     -- recorded paths' dots (the trail you walked) on the maps
     show_mine   = true,     -- your own notes' pins on the maps
     -- zone_kinds[zone_str][kind] = true/false: show or hide a kind of pin on that map only
     -- (kind = 'mine', 'paths' or a wiki set key). Not set = follow the all-maps setting.
@@ -1642,6 +1643,7 @@ end
 -- Is a kind of pin shown on all maps (the manager's setting)?
 function pos_hash.KindShownAll(kind_str)
     if (kind_str == 'paths') then return config_hash.show_paths ~= false; end
+    if (kind_str == 'trails') then return config_hash.show_trails ~= false; end
     if (kind_str == 'mine') then return config_hash.show_mine ~= false; end
     return not config_hash.guides_hidden[kind_str];
 end
@@ -1667,6 +1669,7 @@ end
 -- The manager's all-maps switch: it also clears the per-map choices for that kind.
 function pos_hash.SetKindAll(kind_str, shown_bool)
     if (kind_str == 'paths') then config_hash.show_paths = shown_bool;
+    elseif (kind_str == 'trails') then config_hash.show_trails = shown_bool;
     elseif (kind_str == 'mine') then config_hash.show_mine = shown_bool;
     else config_hash.guides_hidden[kind_str] = not shown_bool; end
     for _, zone_hash in pairs(config_hash.zone_kinds or { }) do zone_hash[kind_str] = nil; end
@@ -1700,7 +1703,7 @@ function pos_hash.DrawDotToggles(id_str, flow_bool, zone_str)
     end
     Kind('mine', 'Your notes', pin_color_arr, 'Show your own notes.');
     for _, key_str in ipairs(guide_order_arr) do Kind(key_str, guide_label_hash[key_str], guide_color_hash[key_str]); end
-    Kind('paths', 'Recorded paths', dot_color_hash.red, 'Show the trails, dots and pins you saved with Record path.');
+    Kind('trails', 'Recorded paths', dot_color_hash.red, 'Show the dots of the paths you saved with Record path.\n(Their notes have their own Path notes checkbox next to Show all / Hide all notes.)');
     local g, s = Flag('show_mobs');         Add('Enemies', pos_hash.ent_colors.mob, g, s);
     g, s = Flag('show_npcs');         Add('NPCs', pos_hash.ent_colors.npc, g, s);
     g, s = Flag('show_pcs');          Add('Players', pos_hash.ent_colors.pc, g, s, 'Other players near you (not in your party).');
@@ -2449,20 +2452,20 @@ function pos_hash.ZoneHasPaths(zone_str)
     return false;
 end
 
--- A checkbox, apart from Show all / Hide all, that shows or hides this zone's recorded paths
--- (trails, start pins and marks) on the full map. Draws nothing in zones without paths.
+-- A checkbox, apart from Show all / Hide all, that shows or hides this zone's recorded paths'
+-- notes (start pins and marks) on the full map. Their dots are the 'trails' kind. Draws nothing in zones without paths.
 function pos_hash.DrawPathsToggle(zone_str, id_str)
     if (zone_str == nil or not pos_hash.ZoneHasPaths(zone_str)) then return; end
     local old_ctx = pos_hash.ctx;
     pos_hash.ctx = 'full';
     local paths_arr = { pos_hash.KindShown('paths', zone_str) };
-    if (imgui.Checkbox('Recorded paths##mapnotes_paths_' .. id_str, paths_arr)) then
+    if (imgui.Checkbox('Path notes##mapnotes_paths_' .. id_str, paths_arr)) then
         pos_hash.SetKindShown('paths', zone_str, paths_arr[1]);
         Save();
     end
     pos_hash.ctx = old_ctx;
     if (imgui.IsItemHovered()) then
-        imgui.SetTooltip('Show or hide the paths you saved with Record path in this zone\n(their trails, start pins and marks). Show all / Hide all notes leave them alone.');
+        imgui.SetTooltip('Show or hide the notes of the paths you saved with Record path in this zone\n(their start pins and marks). The dots are under Recorded paths.\nShow all / Hide all notes leave them alone.');
     end
 end
 
@@ -2998,7 +3001,7 @@ local function DrawPaths(zone_str, floor_int, files_int, origin_x, origin_y, sid
     local draw_list = imgui.GetWindowDrawList();
     if (draw_list == nil) then return; end
     for _, note_hash in pairs(GetNotes(zone_str)) do
-        if (type(note_hash.path) == 'table' and not pos_hash.NoteHidden(note_hash, zone_str)) then
+        if (type(note_hash.path) == 'table' and pos_hash.KindShown('trails', zone_str) and not (note_hash.pending and not note_hash.guess)) then
             rec_cfg.DrawTrail(draw_list, note_hash.path, floor_int, files_int, origin_x, origin_y, side_num, dot_color_hash[note_hash.color or ''] or pin_color_arr);
         end
     end
@@ -4885,11 +4888,18 @@ local function DrawManager()
             end
         end
         local paths_arr = { config_hash.show_paths ~= false };
-        if (imgui.Checkbox('Recorded paths##mapnotes_mgr_paths', paths_arr)) then
+        if (imgui.Checkbox('Path notes##mapnotes_mgr_paths', paths_arr)) then
             pos_hash.SetKindAll('paths', paths_arr[1]);
             Save();
         end
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('Show the trails and pins you saved with Record path, on every map'); end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Show the notes (start pins and marks) of paths you saved with Record path, on every map'); end
+        imgui.SameLine();
+        local trails_arr = { config_hash.show_trails ~= false };
+        if (imgui.Checkbox('Recorded paths##mapnotes_mgr_trails', trails_arr)) then
+            pos_hash.SetKindAll('trails', trails_arr[1]);
+            Save();
+        end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Show the dots of paths you saved with Record path, on every map'); end
         imgui.SameLine();
         local mine_arr = { config_hash.show_mine ~= false };
         if (imgui.Checkbox('Your notes##mapnotes_mgr_mine', mine_arr)) then
