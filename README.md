@@ -230,7 +230,7 @@ The note editor lets you:
 | `/mn mobs` / `/mn npcs` / `/mn pcs` | Turn the dots for enemies, NPCs or other players on or off |
 | `/mn paths` | Show or hide recorded paths (their trail and pins) |
 | `/mn grid` | Show or hide your grid square above your arrow |
-| `/mn pad` | Turn the Xbox controller on the full map on or off |
+| `/mn pad` | Turn LT / RT flipping the full map on an Xbox controller on or off |
 | `/mn clearmine` | Save your own notes and recorded paths to a backup file in the addon folder, then remove them (wiki notes stay) |
 | `/mn restoremine` | Bring back the notes from the last backup |
 | `/mn search [text]` | Open the search window, optionally with text already typed |
@@ -239,6 +239,7 @@ The note editor lets you:
 | `/mn nm [name]` | Open or close the NM timers. With a name, it opens the list searched for that name |
 | `/mn nmalerts` | Turn the NM chat alerts on or off (on by default) |
 | `/mn route` | Make the line to a note follow walkable paths, or go straight (on by default) |
+| `/mn tline` | Turn the walking line to what you target on or off on both maps (on by default) |
 | `/mn far` | Turn asking the server for far-away party/alliance positions on or off (on by default) |
 | `/mn ping` | Turn the party ping when the full map opens on or off (on by default) |
 | `/mn typing` | Turn hiding Map Notes windows while you type in chat on or off (on by default; the minimap always stays) |

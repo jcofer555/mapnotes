@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.56';
+addon.version   = '2.57';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -138,7 +138,7 @@ local default_settings_hash = T{
     grid_outline = true,    -- dark edge around the letters
     grid_bg     = false,    -- dark box behind it
     grid_offset = 26,       -- how far above your arrow (pixels)
-    pad_map     = true,     -- an Xbox controller moves, zooms and flips the full map while it's open
+    pad_map     = true,     -- LT / RT on an Xbox controller flip between the zone's maps on the full map
 };
 
 local config_hash = settings.load(default_settings_hash);
@@ -1742,16 +1742,15 @@ function pos_hash.DrawDotToggles(id_str, flow_bool, zone_str)
     end
 end
 
--- Xbox controller on the full map, like the game's own map:
--- only LT / RT, which flip to the previous / next map of the zone. While the full map is
--- open the triggers don't reach the game; every other button and the sticks always do.
+-- Xbox controller on the full map: LT / RT flip to the previous / next map of the zone.
+-- While the full map is open the triggers don't reach the game; the sticks and every other
+-- button do (except B, which closes the map: see the xinput_button event).
 pcall(ffi.cdef, [[
     typedef struct { uint16_t wButtons; uint8_t bLeftTrigger; uint8_t bRightTrigger;
                      int16_t sThumbLX; int16_t sThumbLY; int16_t sThumbRX; int16_t sThumbRY; } mapnotes_pad_t;
     typedef struct { uint32_t dwPacketNumber; mapnotes_pad_t Gamepad; } mapnotes_xstate_t;
 ]]);
-pos_hash.pad = { lx = 0, ly = 0, zoom = 0, prev = 0, active = false };
-pos_hash.pad_used_buttons = 0;     -- no buttons are taken from the game (only the triggers)
+pos_hash.pad = { };
 
 function pos_hash.PadActive()
     return config_hash.pad_map and state_hash.viewer_open_bool[1] and not state_hash.typing_bool and not ChatInputOpen();
@@ -1771,84 +1770,24 @@ function pos_hash.Ping(which_str)
     pos_hash.ping_hash[which_str] = pos_hash.Now() + 3;
 end
 
--- One press of A (from either controller event; presses closer than 0.1 s count once).
--- Three within 1.2 seconds ping your party and alliance again: on the full map when it's
--- open, otherwise on the minimap (there A still reaches the game as usual).
-function pos_hash.APress()
-    local pad = pos_hash.pad;
-    local now_num = pos_hash.Now();
-    pad.a_times = pad.a_times or { };
-    local last_num = pad.a_times[#pad.a_times];
-    if (last_num ~= nil and now_num - last_num < 0.1) then return; end
-    table.insert(pad.a_times, now_num);
-    while (#pad.a_times > 3) do table.remove(pad.a_times, 1); end
-    if (#pad.a_times == 3 and now_num - pad.a_times[1] <= 1.2) then
-        pad.a_times = { };
-        pos_hash.Ping(state_hash.viewer_open_bool[1] and 'full' or 'mini');
-    end
-end
-
 function pos_hash.PadState(e)
     local pad = pos_hash.pad;
-    pad.lx, pad.ly, pad.zoom = 0, 0, 0;
     if (not pos_hash.PadActive() or e.state == nil) then
-        pad.active, pad.lt_down, pad.rt_down = false, false, false;
+        pad.lt_down, pad.rt_down = false, false;
         return;
     end
     -- Only LT and RT: previous / next map of the zone (each pull counts once).
-    -- Everything else on the controller stays with the game.
     local g = ffi.cast('mapnotes_xstate_t*', e.state).Gamepad;
     local lt_bool = (tonumber(g.bLeftTrigger) or 0) > 128;
     local rt_bool = (tonumber(g.bRightTrigger) or 0) > 128;
     if (lt_bool and not pad.lt_down) then pad.floor_step = (pad.floor_step or 0) - 1; end
     if (rt_bool and not pad.rt_down) then pad.floor_step = (pad.floor_step or 0) + 1; end
-    pad.active, pad.lt_down, pad.rt_down = true, lt_bool, rt_bool;
+    pad.lt_down, pad.rt_down = lt_bool, rt_bool;
     -- Keep the triggers from the game while the map is open.
     if (e.state_modified ~= nil) then
         local m = ffi.cast('mapnotes_xstate_t*', e.state_modified).Gamepad;
         m.bLeftTrigger, m.bRightTrigger = 0, 0;
     end
-end
-
--- Applies the controller to the full map's scrolling area (called inside it each frame).
--- Returns the new map size when the zoom changed.
-function pos_hash.PadScroll(side_num, scroll_x, scroll_y)
-    local pad = pos_hash.pad;
-    local now_num = os.clock();
-    local dt_num = Clamp(now_num - (pad.drawn_at or now_num), 0, 0.1);
-    pad.drawn_at = now_num;
-    if (not pad.active or not pos_hash.PadActive()) then return side_num; end
-    local view_w, view_h = GetPair(imgui.GetWindowSize());
-    if (view_w == nil or imgui.SetScrollX == nil) then return side_num; end
-    local new_x, new_y = scroll_x, scroll_y;
-    if (pad.zoom ~= 0) then
-        -- Zoom around the middle of the view.
-        pad.zoom_acc = (pad.zoom_acc or 0) + pad.zoom * dt_num * (config_hash.map_zoom or 100) * 1.2;
-        if (math.abs(pad.zoom_acc) >= 1) then
-            local step_int = pad.zoom_acc > 0 and math.floor(pad.zoom_acc) or math.ceil(pad.zoom_acc);
-            pad.zoom_acc = pad.zoom_acc - step_int;
-            local center_x = (scroll_x + view_w / 2) / math.max(side_num, 1);
-            local center_y = (scroll_y + view_h / 2) / math.max(side_num, 1);
-            config_hash.map_zoom = Clamp((config_hash.map_zoom or 100) + step_int, map_zoom_min, map_zoom_max);
-            state_hash.dirty_bool = true;
-            side_num = math.floor(map_size_default * config_hash.map_zoom / 100);
-            new_x, new_y = center_x * side_num - view_w / 2, center_y * side_num - view_h / 2;
-        end
-    else
-        pad.zoom_acc = 0;
-    end
-    if (pad.lx ~= 0 or pad.ly ~= 0) then
-        -- Faster the further you push; panning pauses Follow me for a few seconds.
-        local speed_num = 600;
-        new_x = new_x + pad.lx * math.abs(pad.lx) * speed_num * dt_num;
-        new_y = new_y - pad.ly * math.abs(pad.ly) * speed_num * dt_num;
-        pad.pan_until = now_num + 4;
-    end
-    if (new_x ~= scroll_x or new_y ~= scroll_y) then
-        imgui.SetScrollX(math.max(0, new_x));
-        imgui.SetScrollY(math.max(0, new_y));
-    end
-    return side_num;
 end
 
 -- The zone-in packet says whether you're in a Mog House (its room number at 0xAA;
@@ -2225,8 +2164,9 @@ end
 
 -- Draws the walking route on the picture being viewed. Parts of the route on another map
 -- of the zone (another floor) aren't drawn; where the route leaves or joins this map a
--- ring says which map it goes to.
-local function DrawRoute(zone_str, floor_int, origin_x, origin_y, side_num, points, draw_list, color_int, edge_int)
+-- ring says which map it goes to. end_str names the far end ('note' unless given).
+local function DrawRoute(zone_str, floor_int, origin_x, origin_y, side_num, points, draw_list, color_int, edge_int, end_str)
+    end_str = end_str or 'note';
     local edges_arr = GetCalibration(zone_str).pics[floor_int];
     if (edges_arr == nil) then return false; end
     local multi_bool = #FindMapFiles(zone_str) > 1;
@@ -2247,7 +2187,7 @@ local function DrawRoute(zone_str, floor_int, origin_x, origin_y, side_num, poin
             end
         end
         if (pts[1].skip) then DrawRingLabel(draw_list, pts[1][1], pts[1][2], pts[1].pic and ('you (map %d)'):fmt(pts[1].pic) or 'you', color_int, edge_int); end
-        if (pts[#pts].skip) then DrawRingLabel(draw_list, pts[#pts][1], pts[#pts][2], pts[#pts].pic and ('note (map %d)'):fmt(pts[#pts].pic) or 'note', color_int, edge_int); end
+        if (pts[#pts].skip) then DrawRingLabel(draw_list, pts[#pts][1], pts[#pts][2], pts[#pts].pic and ('%s (map %d)'):fmt(end_str, pts[#pts].pic) or end_str, color_int, edge_int); end
     end
     return true;
 end
@@ -2329,7 +2269,7 @@ function pos_hash.DrawTargetRoute(zone_str, floor_int, origin_x, origin_y, side_
     local edge_int  = ToColor(target_edge_arr);
     if (config_hash.walk_route) then
         local ok_bool, points = pcall(GetRoute, zone_str, info);
-        if (ok_bool and points ~= nil and DrawRoute(zone_str, floor_int, origin_x, origin_y, side_num, points, draw_list, color_int, edge_int)) then
+        if (ok_bool and points ~= nil and DrawRoute(zone_str, floor_int, origin_x, origin_y, side_num, points, draw_list, color_int, edge_int, 'target')) then
             return;
         end
     end
@@ -3973,9 +3913,9 @@ local function DrawViewer()
             state_hash.dirty_bool = true;
         end
         if (imgui.IsItemHovered()) then
-            imgui.SetTooltip('Use an Xbox controller on this map while it is open, like the game map:\n'
+            imgui.SetTooltip('Use an Xbox controller on this map while it is open:\n'
                 .. 'LT / RT: previous / next map of the zone (in zones with more than one map)\n'
-                .. 'All other buttons and the sticks stay with the game.');
+                .. 'The sticks and other buttons stay with the game (B closes the map; turn that off in the manager).');
         end
         imgui.SameLine();
         if (imgui.Button('Party locations')) then
@@ -4025,7 +3965,7 @@ local function DrawViewer()
             if (imgui.SmallButton('Clear line##mapnotes_clear_target')) then SetTarget(nil); end
         end
 
-        -- Controller buttons: flip maps, find me, Follow me, fit to screen.
+        -- Controller: LT / RT flip maps.
         local pad = pos_hash.pad;
         if (pad.floor_step ~= nil and pad.floor_step ~= 0) then
             if (#files_arr > 1) then
@@ -4034,22 +3974,8 @@ local function DrawViewer()
             end
             pad.floor_step = 0;
         end
-        if (pad.find_bool) then
-            pad.find_bool, pad.pan_until = false, nil;
-            if (my_pic_int ~= nil) then
-                state_hash.viewer_floor_int = my_pic_int;
-                state_hash.center_me_bool = true;
-            end
-        end
-        if (pad.follow_bool) then
-            pad.follow_bool, pad.pan_until = false, nil;
-            config_hash.follow_me = not config_hash.follow_me;
-            state_hash.dirty_bool = true;
-        end
-        local pad_fit_bool = pad.fit_bool == true;
-        pad.fit_bool = false;
 
-        -- Follow me (paused for a few seconds after you scroll with the controller).
+        -- Follow me (paused for a few seconds after you flip maps with the controller).
         local follow_bool = config_hash.follow_me and my_pic_int ~= nil and (pad.pan_until == nil or os.clock() > pad.pan_until);
         if (follow_bool) then
             state_hash.viewer_floor_int = my_pic_int;
@@ -4116,7 +4042,7 @@ local function DrawViewer()
         end
         imgui.PopItemWidth();
         imgui.SameLine();
-        local fit_bool = imgui.Button(config_hash.hug_map and 'Fit to screen' or 'Fit to window') or pad_fit_bool;
+        local fit_bool = imgui.Button(config_hash.hug_map and 'Fit to screen' or 'Fit to window');
         imgui.SameLine();
         if (imgui.Button('100%')) then
             config_hash.map_zoom = 100;
@@ -4212,10 +4138,6 @@ local function DrawViewer()
                     imgui.SetScrollY(math.max(0, in_y * ratio - view_y));
                 end
             end
-
-            -- The controller: scroll and zoom.
-            local pad_ok, pad_side = pcall(pos_hash.PadScroll, side_num, scroll_x, scroll_y);
-            if (pad_ok and pad_side ~= nil) then side_num = pad_side; end
 
             -- Reserve the map's full size so the area can scroll to all of it.
             imgui.Dummy({ side_num, side_num });
@@ -4399,7 +4321,7 @@ end
 
 -- The minimap: a small window that stays open, shows the zone you're in around you, and
 -- switches to the full map with its Full button (the full map's Mini button switches back).
--- It hides while the full map is open. Drag it anywhere by the map; drag an edge to resize;
+-- It hides while the full map is open. Shift + drag moves it; unlocked, drag an edge to resize;
 -- the mouse wheel or - / + change how far in it looks. Double-click the map for the full map.
 local function DrawMinimap()
     if (not config_hash.minimap_on or state_hash.viewer_open_bool[1]) then return; end
@@ -4413,11 +4335,11 @@ local function DrawMinimap()
 
     -- Locked (the default): the size you set is kept every frame and the edges can't be dragged.
     local lock_bool = config_hash.minimap_lock ~= false;
-    imgui.SetNextWindowSize({ config_hash.minimap_w or 230, config_hash.minimap_h or 250 }, lock_bool and ImGuiCond_Always or ImGuiCond_Appearing);
     -- Each character keeps its own minimap spot (it's in that character's settings). After a
     -- character change the minimap jumps to the new character's spot instead of keeping the old one.
     local char_moved_bool = pos_hash.mini_char_changed == true;
     pos_hash.mini_char_changed = false;
+    imgui.SetNextWindowSize({ config_hash.minimap_w or 230, config_hash.minimap_h or 250 }, (lock_bool or char_moved_bool) and ImGuiCond_Always or ImGuiCond_Appearing);
     -- Moving it works like infoexporter's Bags window: hold Shift and drag it anywhere (a drag
     -- started with Shift keeps going if you let go of Shift). Without Shift it is pinned to its
     -- saved spot every frame, so a plain drag or anything else can't move it.
@@ -4469,6 +4391,9 @@ local function DrawMinimap()
         end
         if (not lock_bool and win_w ~= nil and (win_w ~= config_hash.minimap_w or win_h ~= config_hash.minimap_h)) then
             config_hash.minimap_w, config_hash.minimap_h = win_w, win_h;
+            -- Dragging the left or top edge moves the corner too; keep it, or the pinned spot
+            -- would pull the window back every frame while it keeps growing.
+            if (win_x ~= nil and imgui.IsMouseDown(0)) then config_hash.minimap_x, config_hash.minimap_y = win_x, win_y; end
             state_hash.dirty_bool = true;
         end
 
@@ -5021,7 +4946,7 @@ local function ShowHelp()
     Log('/mn mobs|npcs|pcs  - toggle the dots for enemies, NPCs or other players');
     Log('/mn paths          - toggle showing recorded paths');
     Log('/mn grid           - toggle your grid square (like J-6) above your arrow');
-    Log('/mn pad            - toggle using an Xbox controller on the full map');
+    Log('/mn pad            - toggle LT / RT on an Xbox controller flipping the full map');
     Log('/mn clearmine      - back up and remove all your own notes (wiki notes stay)');
     Log('/mn restoremine    - bring back the notes from the last backup');
     Log('/mn search [text]  - find notes, EXP camps and coffer spots');
@@ -5032,6 +4957,7 @@ local function ShowHelp()
     Log('/mn follow         - toggle keeping the map centered on you');
     Log('/mn far            - toggle asking the server where far-away party members are');
     Log('/mn route          - toggle the line to a note following walkable paths');
+    Log('/mn tline          - toggle the walking line to what you target');
     Log('/mn ping           - toggle the party ping when the full map opens');
     Log('/mn typing         - toggle hiding Map Notes windows while you type in chat');
     Log('/mn where          - print your floor and map spot (troubleshooting)');
