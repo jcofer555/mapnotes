@@ -167,7 +167,6 @@ return {
     { name = 'Om\'yovra', kind = 'timed', zones = { 33 }, ids = { 16912620, 16912621, 16912622, 16912623, 16912812, 16912814, 16912816, 16912818, 16912820, 16912822, 16912824, 16912826, 16912828 }, min = 3600, max = 3600, note = 'LSB value.' },
     { name = 'Ophion', kind = 'lottery', zones = { 157 }, ids = { 17420529 }, ph = { 17420527 }, phname = 'Gigas Kettlemaster', min = 7200, phr = 300 },
     { name = 'Orcish Panzer', kind = 'timed', zones = { 141 }, ids = { 17354894 }, min = 3600, max = 4200, info = { 'Spawns around H-8 on the lower level, approximately every 60-70 minutes.', 'Chariotbuster Byakzak spawns approximately every 21-24 hours.' } },
-    { name = 'Orcish Stonelauncher', kind = 'timed', zones = { 140 } },
     { name = 'Orcish Wallbreacher', kind = 'timed', zones = { 140 }, min = 3900, max = 5400, info = { 'Respawn around I-5 approximately every 65-90 minutes.' } },
     { name = 'Orctrap', kind = 'lottery', zones = { 2 }, ids = { 16785676 }, ph = { 16785675 }, phname = 'Birdtrap', min = 3600, phr = 450, info = { 'The popholder will respawn after roughly 7.5 minutes.' } },
     { name = 'Ose', kind = 'lottery', zones = { 213 }, ids = { 17649822 }, ph = { 17649817, 17649820 }, phname = 'Torama', min = 3600, phr = 960, info = { 'Ose\'s spawn window opens one hour after its last Time of Death.', 'Ose has an average spawn time of 1-3 hours, but has been known to take up to 16 hours to spawn.', 'The Torama have a respawn time of 16 minutes.' } },

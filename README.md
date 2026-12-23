@@ -13,7 +13,7 @@ Each note is a pin on the zone's map. A note's text stays hidden until you click
 - **Ready-made notes** from the HorizonXI wiki: EXP camps, cure burn, BST burn and BST solo camps, coffer spots and clamming points.
 - **A walking line** from you to any note, along paths you can really walk.
 - **Path recorder** that saves the way you walked, with the NPCs and doors to use, as a note.
-- **NM timers** for 254 notorious monsters: kill times, spawn windows and placeholder repops.
+- **NM timers** for 253 notorious monsters: kill times, spawn windows and placeholder repops.
 - **Party locations**, with a ping that makes your party easy to spot.
 - **Xbox controller** support on the full map.
 
@@ -135,7 +135,7 @@ Hover over a pin to read the note, or click it to keep it open. To find one, cli
 
 ## NM timers
 
-Type `/mn nm` (or press **NM timers** in the map window) to open the NM Timers window. It covers 254 lottery and timed spawn NMs from the HorizonXI wiki.
+Type `/mn nm` (or press **NM timers** in the map window) to open the NM Timers window. It covers 253 lottery and timed spawn NMs from the HorizonXI wiki.
 
 ![The NM Timers window searched for dunes](images/nm-timers.png)
 
