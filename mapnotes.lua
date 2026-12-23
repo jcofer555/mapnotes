@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.57';
+addon.version   = '2.58';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -2425,14 +2425,45 @@ local function DeleteNote(zone_str, id_str)
 end
 
 -- Shows or hides the text of every note in a zone (the pins always show).
+-- Recorded paths are left out: they have their own toggle (pos_hash.DrawPathsToggle).
 local function SetZoneShown(zone_str, shown_bool)
     if (zone_str == nil) then return; end
-    for _, note_hash in pairs(GetNotes(zone_str)) do note_hash.shown = shown_bool; end
-    -- Hiding every note also drops the line to one of them.
-    if (not shown_bool and state_hash.target_hash ~= nil and state_hash.target_hash.zone_str == zone_str) then
-        SetTarget(nil);
+    local notes_hash = GetNotes(zone_str);
+    for _, note_hash in pairs(notes_hash) do
+        if (pos_hash.NoteKind(note_hash) ~= 'paths') then note_hash.shown = shown_bool; end
+    end
+    -- Hiding every note also drops the line to one of them (not to a recorded path).
+    local target_hash = state_hash.target_hash;
+    if (not shown_bool and target_hash ~= nil and target_hash.zone_str == zone_str) then
+        local target_note = notes_hash[target_hash.id_str or ''];
+        if (target_note == nil or pos_hash.NoteKind(target_note) ~= 'paths') then SetTarget(nil); end
     end
     Save();
+end
+
+-- Has this zone any notes saved with Record path?
+function pos_hash.ZoneHasPaths(zone_str)
+    for _, note_hash in pairs(GetNotes(zone_str)) do
+        if (pos_hash.NoteKind(note_hash) == 'paths') then return true; end
+    end
+    return false;
+end
+
+-- A checkbox, apart from Show all / Hide all, that shows or hides this zone's recorded paths
+-- (trails, start pins and marks) on the full map. Draws nothing in zones without paths.
+function pos_hash.DrawPathsToggle(zone_str, id_str)
+    if (zone_str == nil or not pos_hash.ZoneHasPaths(zone_str)) then return; end
+    local old_ctx = pos_hash.ctx;
+    pos_hash.ctx = 'full';
+    local paths_arr = { pos_hash.KindShown('paths', zone_str) };
+    if (imgui.Checkbox('Recorded paths##mapnotes_paths_' .. id_str, paths_arr)) then
+        pos_hash.SetKindShown('paths', zone_str, paths_arr[1]);
+        Save();
+    end
+    pos_hash.ctx = old_ctx;
+    if (imgui.IsItemHovered()) then
+        imgui.SetTooltip('Show or hide the paths you saved with Record path in this zone\n(their trails, start pins and marks). Show all / Hide all notes leave them alone.');
+    end
 end
 
 local function SetFontSize(size_int)
@@ -3996,6 +4027,10 @@ local function DrawViewer()
         if (imgui.Button('Show all notes')) then SetZoneShown(zone_str, true); end
         imgui.SameLine();
         if (imgui.Button('Hide all notes')) then SetZoneShown(zone_str, false); end
+        if (pos_hash.ZoneHasPaths(zone_str)) then
+            imgui.SameLine();
+            pos_hash.DrawPathsToggle(zone_str, 'viewer');
+        end
 
         -- Recording a path: a reminder with quick buttons.
         local rec_hash = state_hash.rec_hash;
@@ -4877,6 +4912,10 @@ local function DrawManager()
                 if (imgui.Button('Show all##mapnotes_show_all')) then SetZoneShown(zone_str, true); end
                 imgui.SameLine();
                 if (imgui.Button('Hide all##mapnotes_hide_all')) then SetZoneShown(zone_str, false); end
+                if (pos_hash.ZoneHasPaths(zone_str)) then
+                    imgui.SameLine();
+                    pos_hash.DrawPathsToggle(zone_str, 'mgr');
+                end
                 imgui.SameLine();
                 imgui.TextDisabled('(tick a note to show it on the map)');
             end
@@ -4939,7 +4978,7 @@ local function ShowHelp()
     Log('/mn rec            - record your path as a note (also the Record path button); a dot every 2 s while you move');
     Log('   /mn rec mark [what to do] - mark your target (NPC, door, ???) or your spot   /mn rec undo - remove the last mark');
     Log('   /mn rec name <text> | details <text> | color <color> | pause | resume | save | cancel');
-    Log('/mn show|hide      - show or hide every note in this zone');
+    Log('/mn show|hide      - show or hide every note in this zone (recorded paths keep their own toggle)');
     Log('/mn size <8-48>    - set the note text size');
     Log('/mn autoopen       - toggle using this map instead of the game map');
     Log('/mn me|party|alliance - toggle the markers for you, your party or your alliance');
