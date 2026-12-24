@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.64';
+addon.version   = '2.65';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -4997,12 +4997,15 @@ local function FollowGameMap()
         if (config_hash.replace_map ~= false and state_hash.viewer_open_bool[1]) then
             state_hash.viewer_auto_bool = false;     -- ours stays open when the game's closes
             pos_hash.shut_at = pos_hash.Now();
+            -- The menu the map was opened from (the main menu): closed too once the map is.
+            pos_hash.shut_from, pos_hash.shut_menu = pos_hash.last_menu, nil;
         end
     elseif (not open_bool and state_hash.map_was_open_bool and state_hash.viewer_auto_bool) then
         state_hash.viewer_open_bool[1] = false;
         state_hash.viewer_auto_bool = false;
     end
     state_hash.map_was_open_bool = open_bool;
+    if (not open_bool) then pos_hash.last_menu = GetMenuName(); end
 end
 
 local function ShowHelp()
@@ -5304,15 +5307,37 @@ end);
 -- An addon can't stop that map from opening, so mapnotes presses cancel for you: Escape on
 -- the keyboard state the game reads, and if the map is still open a moment later, B on the
 -- controller. Each is held for about 0.1 s, then let go, and it gives up after 0.8 s.
--- Nothing is pressed once the game's map has closed.
+-- Once the map is closed, the menu it was opened from (the main menu) is closed the same way,
+-- but only if that same menu is still showing. Nothing is pressed once both are closed.
 function pos_hash.ShutGameMap(kind_str)
     local at = pos_hash.shut_at;
     if (at == nil) then return false; end
     local t = pos_hash.Now() - at;
-    if (t > 0.8 or not IsMapOpen()) then
-        if (t > 0.15) then pos_hash.shut_at = nil; end
-        return false;
+    local menu_str = pos_hash.shut_menu;
+    local open_bool;
+    if (menu_str == nil) then
+        open_bool = IsMapOpen();
+        if (not open_bool) then
+            -- The map is closed. If the menu it came from is still showing (the main menu),
+            -- close that the same way a moment later; otherwise we're done.
+            local now_menu = GetMenuName();
+            local from_str = pos_hash.shut_from;
+            if (from_str ~= nil and from_str ~= '' and now_menu == from_str and not from_str:find('map', 1, true)) then
+                pos_hash.shut_menu, pos_hash.shut_from = from_str, nil;
+                pos_hash.shut_at = pos_hash.Now() + 0.1;
+                return false;
+            end
+            if (t > 0.15) then pos_hash.shut_at, pos_hash.shut_from = nil, nil; end
+            return false;
+        end
+    else
+        open_bool = GetMenuName() == menu_str;
+        if (t > 0 and not open_bool) then
+            if (t > 0.15) then pos_hash.shut_at, pos_hash.shut_menu = nil, nil; end
+            return false;
+        end
     end
+    if (t > 0.8) then pos_hash.shut_at, pos_hash.shut_menu, pos_hash.shut_from = nil, nil, nil; return false; end
     if (kind_str == 'key') then return t >= 0.05 and t < 0.15; end
     return t >= 0.35 and t < 0.45;      -- the controller only if Escape didn't do it
 end
