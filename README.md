@@ -196,7 +196,7 @@ Type `/mn` to open the manager. In it you can:
 - Turn **New notes are for this character only** on or off. It's off by default, so new notes and recorded paths are shared by all your characters (`/mn charonly`).
 - Set the default text size for notes.
 - Show or hide each kind of pin (your notes, recorded paths and each wiki set) on every map at once.
-- Pick a zone and see its notes in a list. Tick a note's checkbox to show it on the map, so you can show just some of them. Click a note's text to find it on the map, or use **Edit** and **Delete**.
+- Pick a zone and see its notes in a list. Tick a note's checkbox to show it on the map, so you can show just some of them. Click a note's text to find it on the map, or use **Edit** and **Delete**. When a zone has more than 12 notes, the list scrolls in its own box so the manager doesn't grow too tall.
 
 Map Notes windows can't be dragged off the screen. If part of one goes past an edge, it slides back on screen.
 

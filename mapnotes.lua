@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.66';
+addon.version   = '2.67';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -4951,6 +4951,21 @@ local function DrawManager()
                 imgui.TextDisabled('(tick a note to show it on the map)');
             end
 
+            -- A long list goes in a scrolling area (about 12 rows tall) so the window stays a sane size.
+            local list_rows_int = 12;
+            local scroll_bool = #ids_arr > list_rows_int;
+            if (scroll_bool) then
+                local row_h = (imgui.GetFrameHeightWithSpacing ~= nil and imgui.GetFrameHeightWithSpacing()) or 23;
+                -- The manager sizes itself to what's in it, so give the area a real width:
+                -- wide enough for the longest row (checkbox, Edit, Delete, text) and a scrollbar.
+                local text_w = 0;
+                for _, id_str in ipairs(ids_arr) do
+                    local t = (notes_hash[id_str].text or ''):gsub('%s+', ' '):sub(1, 40);
+                    text_w = math.max(text_w, GetPair(imgui.CalcTextSize(t .. '  (placed when you visit)  (this character)')) or 0);
+                end
+                local list_w = Clamp(text_w + 170, 320, 900);
+                imgui.BeginChild('##mapnotes_mgr_list', { list_w, row_h * list_rows_int + 4 }, ImGuiChildFlags_Borders or ImGuiChildFlags_Border or true);
+            end
             for _, id_str in ipairs(ids_arr) do
                 local note_hash = notes_hash[id_str];
                 local shown_arr = { note_hash.shown == true };
@@ -4975,6 +4990,7 @@ local function DrawManager()
                 if (edit_bool) then OpenEditor(zone_str, id_str); end
                 if (delete_bool) then DeleteNote(zone_str, id_str); end
             end
+            if (scroll_bool) then imgui.EndChild(); end
         end
     end
     imgui.End();
