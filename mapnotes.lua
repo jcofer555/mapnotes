@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.63';
+addon.version   = '2.64';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -93,6 +93,7 @@ local default_settings_hash = T{
     zones       = T{ },
     new_char    = false,    -- new notes are for this character only (otherwise shared)
     auto_open   = true,     -- open this map whenever the game's map opens
+    replace_map = true,     -- ...and close the game's map (presses cancel for it)
     map_zoom    = 100,      -- map size in percent of 512 pixels
     hug_map     = true,     -- the map window fits snugly around the map; resizing it resizes the map
     hide_typing = true,     -- hide Map Notes windows while you type in the game's chat line
@@ -4856,6 +4857,16 @@ local function DrawManager()
             config_hash.auto_open = auto_arr[1];
             Save();
         end
+        if (config_hash.auto_open) then
+            imgui.Indent(20);
+            local rep_arr = { config_hash.replace_map ~= false };
+            if (imgui.Checkbox('Close the game\'s map when it opens', rep_arr)) then
+                config_hash.replace_map = rep_arr[1];
+                Save();
+            end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Picking Map from the game menu opens this map and closes the game\'s map\n(mapnotes presses cancel for you). Off: both stay open side by side.'); end
+            imgui.Unindent(20);
+        end
 
         local newchar_arr = { config_hash.new_char == true };
         if (imgui.Checkbox('New notes are for this character only', newchar_arr)) then
@@ -4981,6 +4992,11 @@ local function FollowGameMap()
                 OpenViewer(zone_str);
                 state_hash.viewer_auto_bool = true;
             end
+        end
+        -- Instead of it, not next to it: close the game's map right away (see pos_hash.ShutGameMap).
+        if (config_hash.replace_map ~= false and state_hash.viewer_open_bool[1]) then
+            state_hash.viewer_auto_bool = false;     -- ours stays open when the game's closes
+            pos_hash.shut_at = pos_hash.Now();
         end
     elseif (not open_bool and state_hash.map_was_open_bool and state_hash.viewer_auto_bool) then
         state_hash.viewer_open_bool[1] = false;
@@ -5254,6 +5270,7 @@ end);
 local dik_escape_int = 0x01;
 ashita.events.register('key_data', 'mapnotes_key_data_cb', function (e)
     if (e.key ~= dik_escape_int) then return; end
+    if (pos_hash.shut_at ~= nil) then return; end       -- our own press closing the game's map
     if (not e.down) then return; end
     if (state_hash.typing_bool or ChatInputOpen()) then return; end
     if (os.clock() - (state_hash.esc_at or -1) < 0.3) then
@@ -5269,6 +5286,7 @@ end);
 -- otherwise B goes to the game as usual. Turn it off in the manager (pad_close).
 ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
     if (e.button ~= 13 or not config_hash.pad_close) then return; end
+    if (pos_hash.shut_at ~= nil) then return; end       -- our own press closing the game's map
     if (e.state ~= 1) then
         -- Swallow the release too if we swallowed the press.
         if (state_hash.b_blocked_bool) then e.blocked = true; state_hash.b_blocked_bool = false; end
@@ -5282,7 +5300,40 @@ ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
 end);
 
 -- The whole controller state, every poll: LT / RT on the full map.
+-- Closing the game's own map when it opens (Map from the main menu), so ours shows instead.
+-- An addon can't stop that map from opening, so mapnotes presses cancel for you: Escape on
+-- the keyboard state the game reads, and if the map is still open a moment later, B on the
+-- controller. Each is held for about 0.1 s, then let go, and it gives up after 0.8 s.
+-- Nothing is pressed once the game's map has closed.
+function pos_hash.ShutGameMap(kind_str)
+    local at = pos_hash.shut_at;
+    if (at == nil) then return false; end
+    local t = pos_hash.Now() - at;
+    if (t > 0.8 or not IsMapOpen()) then
+        if (t > 0.15) then pos_hash.shut_at = nil; end
+        return false;
+    end
+    if (kind_str == 'key') then return t >= 0.05 and t < 0.15; end
+    return t >= 0.35 and t < 0.45;      -- the controller only if Escape didn't do it
+end
+
+ashita.events.register('key_state', 'mapnotes_key_state_cb', function (e)
+    if (not pos_hash.ShutGameMap('key')) then return; end
+    pcall(function ()
+        local ptr = e.data_modified_raw or e.data_raw or e.data_modified or e.data;
+        if (type(ptr) == 'number' or type(ptr) == 'cdata' or type(ptr) == 'userdata') then
+            ffi.cast('uint8_t*', ptr)[dik_escape_int] = 0x80;
+        end
+    end);
+end);
+
 ashita.events.register('xinput_state', 'mapnotes_xinput_state_cb', function (e)
+    if (pos_hash.ShutGameMap('pad') and e.state_modified ~= nil) then
+        pcall(function ()
+            local g = ffi.cast('mapnotes_xstate_t*', e.state_modified).Gamepad;
+            g.wButtons = bit.bor(g.wButtons, 0x2000);
+        end);
+    end
     local ok_bool, err_str = pcall(pos_hash.PadState, e);
     if (not ok_bool and not pos_hash.pad_err) then
         pos_hash.pad_err = true;

@@ -40,7 +40,7 @@ Open the map in any of these ways:
 
 - Type `/mn map`.
 - Type the game's `/map` command. While "Use this map instead of the game map" is on, mapnotes opens its own map instead of the game's.
-- Open the game's map. mapnotes opens its own map next to it, and closes it again when the game's map closes.
+- Open the game's map (for example **Map** in the game's main menu). mapnotes opens its own map and closes the game's map right away by pressing cancel for you (Escape, then B on the controller if that didn't do it), so you get this map instead. The game's main menu stays open behind it. Untick **Close the game's map when it opens** in the manager to keep both open side by side; then mapnotes' map closes again when the game's map closes.
 - Press a key you've bound with Ashita, for example `/bind F10 /mn map`.
 
 In the map window:
@@ -270,7 +270,7 @@ Notes saved by version 1.x, which sat on top of the game's map, are moved onto t
 
 ## Limits
 
-- An addon can't stop the game's own map from opening through the main menu or the game's map key. Typing `/map` and an Ashita `/bind` both open this map instead.
+- An addon can't stop the game's own map from opening through the main menu or the game's map key, so mapnotes closes it right after it opens (it may show for a moment). Typing `/map` and an Ashita `/bind` open this map without the game's map at all.
 - XIUI draws above every ImGui window. The map can only beat it by hiding it while the map is open (see the manager setting above).
 - Your marker's position comes from the HorizonXI wiki's map data where it has it, and otherwise from the game's own map table, read the same way the boussole addon does. In some dungeons with many maps the wiki pictures may not line up one to one with the game's floors, so the marker can land on the wrong floor there. `/mn where` shows what mapnotes worked out.
 - Far-away party and alliance members are only shown in the zone you're in, because the server only reports members in your zone.
