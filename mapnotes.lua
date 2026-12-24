@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.60';
+addon.version   = '2.61';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1498,20 +1498,13 @@ function pos_hash.DrawTarget(draw_list, zone_str, floor_int, origin_x, origin_y,
     local flags_int = entity:GetSpawnFlags(idx) or 0;
     local kind_str = (bit.band(flags_int, 0x10) ~= 0 and 'mob') or ((bit.band(flags_int, 0x01) ~= 0 or (idx >= 0x400 and idx < 0x700)) and 'pc') or 'npc';
     local color_arr = pos_hash.ent_colors[kind_str];
-    local pulse_num = 0.5 + 0.5 * math.sin(os.clock() * 6);
-    local r_num = 6 + pulse_num * 1.5;
-    local dark_int  = ToColor({ 0, 0, 0, 0.85 });
-    local ring_int  = ToColor({ 1.0, 1.0, 1.0, 1.0 });
-    draw_list:AddCircle({ cx, cy }, r_num, dark_int, 20, 3.5);
-    draw_list:AddCircle({ cx, cy }, r_num, ring_int, 20, 1.6);
-    -- Crosshair ticks outside the ring.
+    -- Like the game's own map: four short blue bars around the target (a + with the middle
+    -- left open), in the game map's player blue, no outline.
+    local mark_int = ToColor({ 0, 125 / 255, 1.0, 1.0 });
     for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
-        local a = { cx + d[1] * (r_num + 1), cy + d[2] * (r_num + 1) };
-        local b = { cx + d[1] * (r_num + 5), cy + d[2] * (r_num + 5) };
-        draw_list:AddLine(a, b, dark_int, 3.5);
-        draw_list:AddLine(a, b, ring_int, 1.6);
+        draw_list:AddLine({ cx + d[1] * 3.5, cy + d[2] * 3.5 }, { cx + d[1] * 7, cy + d[2] * 7 }, mark_int, 2);
     end
-    draw_list:AddCircleFilled({ cx, cy }, 2.6, ToColor(color_arr), 8);
+    draw_list:AddCircleFilled({ cx, cy }, 2.2, ToColor(color_arr), 8);
 end
 
 -- Your spot glides instead of jumping, so following you looks smooth. Big jumps
