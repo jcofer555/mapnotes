@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.65';
+addon.version   = '2.66';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -4996,16 +4996,17 @@ local function FollowGameMap()
         -- Instead of it, not next to it: close the game's map right away (see pos_hash.ShutGameMap).
         if (config_hash.replace_map ~= false and state_hash.viewer_open_bool[1]) then
             state_hash.viewer_auto_bool = false;     -- ours stays open when the game's closes
-            pos_hash.shut_at = pos_hash.Now();
-            -- The menu the map was opened from (the main menu): closed too once the map is.
-            pos_hash.shut_from, pos_hash.shut_menu = pos_hash.last_menu, nil;
+            pos_hash.shut_at, pos_hash.shut_stage, pos_hash.shut_seen = pos_hash.Now(), 'map', nil;
+            -- The menu the map was opened from (the main menu): closed too once it comes back.
+            pos_hash.shut_from = pos_hash.last_menu;
         end
     elseif (not open_bool and state_hash.map_was_open_bool and state_hash.viewer_auto_bool) then
         state_hash.viewer_open_bool[1] = false;
         state_hash.viewer_auto_bool = false;
     end
     state_hash.map_was_open_bool = open_bool;
-    if (not open_bool) then pos_hash.last_menu = GetMenuName(); end
+    if (not open_bool and pos_hash.shut_at == nil) then pos_hash.last_menu = GetMenuName(); end
+    pcall(pos_hash.ShutGameMap, 'tick');       -- moves the stages along even between input polls
 end
 
 local function ShowHelp()
@@ -5273,7 +5274,7 @@ end);
 local dik_escape_int = 0x01;
 ashita.events.register('key_data', 'mapnotes_key_data_cb', function (e)
     if (e.key ~= dik_escape_int) then return; end
-    if (pos_hash.shut_at ~= nil) then return; end       -- our own press closing the game's map
+    if (pos_hash.Now() - (pos_hash.shut_pressed_at or -9) < 0.4) then return; end   -- our own press closing the game's map
     if (not e.down) then return; end
     if (state_hash.typing_bool or ChatInputOpen()) then return; end
     if (os.clock() - (state_hash.esc_at or -1) < 0.3) then
@@ -5289,7 +5290,7 @@ end);
 -- otherwise B goes to the game as usual. Turn it off in the manager (pad_close).
 ashita.events.register('xinput_button', 'mapnotes_xinput_cb', function (e)
     if (e.button ~= 13 or not config_hash.pad_close) then return; end
-    if (pos_hash.shut_at ~= nil) then return; end       -- our own press closing the game's map
+    if (pos_hash.Now() - (pos_hash.shut_pressed_at or -9) < 0.4) then return; end   -- our own press closing the game's map
     if (e.state ~= 1) then
         -- Swallow the release too if we swallowed the press.
         if (state_hash.b_blocked_bool) then e.blocked = true; state_hash.b_blocked_bool = false; end
@@ -5307,39 +5308,52 @@ end);
 -- An addon can't stop that map from opening, so mapnotes presses cancel for you: Escape on
 -- the keyboard state the game reads, and if the map is still open a moment later, B on the
 -- controller. Each is held for about 0.1 s, then let go, and it gives up after 0.8 s.
--- Once the map is closed, the menu it was opened from (the main menu) is closed the same way,
--- but only if that same menu is still showing. Nothing is pressed once both are closed.
+-- Once the map is closed, the game brings back the menu it was opened from (the main menu)
+-- a second or two later. mapnotes waits up to 4 s for that same menu to show again and
+-- closes it the same way. Nothing is pressed for any other menu, or once both are closed.
+-- Stages: 'map' (closing the map), 'wait' (for the menu to come back), 'menu' (closing it).
+function pos_hash.ShutDone()
+    pos_hash.shut_at, pos_hash.shut_stage, pos_hash.shut_seen = nil, nil, nil;
+end
 function pos_hash.ShutGameMap(kind_str)
     local at = pos_hash.shut_at;
     if (at == nil) then return false; end
-    local t = pos_hash.Now() - at;
-    local menu_str = pos_hash.shut_menu;
-    local open_bool;
-    if (menu_str == nil) then
-        open_bool = IsMapOpen();
-        if (not open_bool) then
-            -- The map is closed. If the menu it came from is still showing (the main menu),
-            -- close that the same way a moment later; otherwise we're done.
-            local now_menu = GetMenuName();
-            local from_str = pos_hash.shut_from;
-            if (from_str ~= nil and from_str ~= '' and now_menu == from_str and not from_str:find('map', 1, true)) then
-                pos_hash.shut_menu, pos_hash.shut_from = from_str, nil;
-                pos_hash.shut_at = pos_hash.Now() + 0.1;
-                return false;
-            end
-            if (t > 0.15) then pos_hash.shut_at, pos_hash.shut_from = nil, nil; end
+    local now_num = pos_hash.Now();
+    local t = now_num - at;
+    local stage_str = pos_hash.shut_stage or 'map';
+    local from_str = pos_hash.shut_from or '';
+    if (stage_str == 'map') then
+        if (not IsMapOpen()) then
+            if (t < 0.15) then return false; end            -- let our press finish first
+            if (from_str == '' or from_str:find('map', 1, true)) then pos_hash.ShutDone(); return false; end
+            pos_hash.shut_stage, pos_hash.shut_at, pos_hash.shut_seen = 'wait', now_num, nil;
             return false;
         end
+    elseif (stage_str == 'wait') then
+        if (t > 4) then pos_hash.ShutDone(); return false; end
+        if (GetMenuName() == from_str) then
+            -- Shown steadily for a moment (not mid-animation): close it.
+            pos_hash.shut_seen = pos_hash.shut_seen or now_num;
+            if (now_num - pos_hash.shut_seen >= 0.2) then
+                pos_hash.shut_stage, pos_hash.shut_at = 'menu', now_num;
+            end
+        else
+            pos_hash.shut_seen = nil;
+        end
+        return false;
     else
-        open_bool = GetMenuName() == menu_str;
-        if (t > 0 and not open_bool) then
-            if (t > 0.15) then pos_hash.shut_at, pos_hash.shut_menu = nil, nil; end
+        if (GetMenuName() ~= from_str) then
+            if (t > 0.15) then pos_hash.ShutDone(); end
             return false;
         end
     end
-    if (t > 0.8) then pos_hash.shut_at, pos_hash.shut_menu, pos_hash.shut_from = nil, nil, nil; return false; end
-    if (kind_str == 'key') then return t >= 0.05 and t < 0.15; end
-    return t >= 0.35 and t < 0.45;      -- the controller only if Escape didn't do it
+    if (t > 0.8) then pos_hash.ShutDone(); return false; end
+    local press_bool;
+    if (kind_str == 'key') then press_bool = t >= 0.05 and t < 0.15;
+    elseif (kind_str == 'pad') then press_bool = t >= 0.35 and t < 0.45;   -- the controller only if Escape didn't do it
+    else return false; end
+    if (press_bool) then pos_hash.shut_pressed_at = now_num; end
+    return press_bool;
 end
 
 ashita.events.register('key_state', 'mapnotes_key_state_cb', function (e)

@@ -40,7 +40,7 @@ Open the map in any of these ways:
 
 - Type `/mn map`.
 - Type the game's `/map` command. While "Use this map instead of the game map" is on, mapnotes opens its own map instead of the game's.
-- Open the game's map (for example **Map** in the game's main menu). mapnotes opens its own map and closes the game's map right away by pressing cancel for you (Escape, then B on the controller if that didn't do it), so you get this map instead. The game's main menu it was opened from is closed the same way right after. Untick **Close the game's map when it opens** in the manager to keep both open side by side; then mapnotes' map closes again when the game's map closes.
+- Open the game's map (for example **Map** in the game's main menu). mapnotes opens its own map and closes the game's map right away by pressing cancel for you (Escape, then B on the controller if that didn't do it), so you get this map instead. The game's main menu it was opened from comes back a second or two later; mapnotes waits for it (up to 4 seconds) and closes it the same way. Untick **Close the game's map when it opens** in the manager to keep both open side by side; then mapnotes' map closes again when the game's map closes.
 - Press a key you've bound with Ashita, for example `/bind F10 /mn map`.
 
 In the map window:
