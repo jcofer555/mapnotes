@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.61';
+addon.version   = '2.62';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1478,10 +1478,28 @@ end
 
 -- Your current target (enemy, NPC, player, party member) gets a pulsing ring with crosshair
 -- ticks around its dot, on both maps, even when that kind of dot is turned off.
+-- The target that gets the target mark, or nil: not yourself, and not the enemy you're
+-- fighting (while you're engaged, an enemy target is the one you're attacking).
+function pos_hash.MarkTargetIdx()
+    local ok_bool, idx = pcall(function ()
+        local mm = AshitaCore:GetMemoryManager();
+        local t_idx = mm:GetTarget():GetTargetIndex(0);
+        if (t_idx == nil or t_idx <= 0) then return nil; end
+        local my_idx = mm:GetParty():GetMemberTargetIndex(0);
+        if (t_idx == my_idx) then return nil; end
+        local entity = mm:GetEntity();
+        if (bit.band(entity:GetRenderFlags0(t_idx) or 0, 0x200) == 0) then return nil; end
+        local engaged_bool = my_idx ~= nil and my_idx > 0 and (entity:GetStatus(my_idx) or 0) == 1;
+        if (engaged_bool and bit.band(entity:GetSpawnFlags(t_idx) or 0, 0x10) ~= 0) then return nil; end
+        return t_idx;
+    end);
+    if (ok_bool) then return idx; end
+    return nil;
+end
+
 function pos_hash.DrawTarget(draw_list, zone_str, floor_int, origin_x, origin_y, side_num)
-    local target = AshitaCore:GetMemoryManager():GetTarget();
-    local idx = target:GetTargetIndex(0);
-    if (idx == nil or idx <= 0) then return; end
+    local idx = pos_hash.MarkTargetIdx();
+    if (idx == nil) then return; end
     local entity = AshitaCore:GetMemoryManager():GetEntity();
     if (bit.band(entity:GetRenderFlags0(idx) or 0, 0x200) == 0) then return; end
     local x_num, y_num = entity:GetLocalPositionX(idx), entity:GetLocalPositionY(idx);
@@ -1547,11 +1565,13 @@ function pos_hash.DrawMe(draw_list, cx, cy, yaw_num, mx_num, my_num)
     local tip    = { cx + dx * 9, cy + dy * 9 };
     local side_a = { hx + px * r_num, hy + py * r_num };
     local side_b = { hx - px * r_num, hy - py * r_num };
-    local shade_int = ToColor({ 0.00, 0.10, 0.10, 0.45 });
-    local edge_int  = ToColor({ 0.80, 0.95, 0.92, 1.0 });   -- light edge  (200, 240, 232)
-    local fill_int  = ToColor({ 0.30, 0.78, 0.70, 1.0 });   -- teal        (76, 200, 178)
-    local rim_int   = ToColor({ 0.16, 0.53, 0.47, 1.0 });   -- darker teal (40, 136, 120)
-    local dot_int   = ToColor({ 0.00, 0.10, 0.10, 1.0 });   -- dark center (0, 24, 24)
+    -- Dimmed while someone else has the target mark, so their dot is easier to see.
+    local a = pos_hash.MarkTargetIdx() ~= nil and 0.35 or 1;
+    local shade_int = ToColor({ 0.00, 0.10, 0.10, 0.45 * a });
+    local edge_int  = ToColor({ 0.80, 0.95, 0.92, a });     -- light edge  (200, 240, 232)
+    local fill_int  = ToColor({ 0.30, 0.78, 0.70, a });     -- teal        (76, 200, 178)
+    local rim_int   = ToColor({ 0.16, 0.53, 0.47, a });     -- darker teal (40, 136, 120)
+    local dot_int   = ToColor({ 0.00, 0.10, 0.10, a });     -- dark center (0, 24, 24)
     -- A soft dark shadow so it stands out on the parchment, then the light edge.
     draw_list:AddCircleFilled({ hx, hy }, r_num + 2.5, shade_int, 16);
     draw_list:AddLine(tip, side_a, shade_int, 4);
