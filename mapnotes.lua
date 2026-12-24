@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.62';
+addon.version   = '2.63';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1478,8 +1478,7 @@ end
 
 -- Your current target (enemy, NPC, player, party member) gets a pulsing ring with crosshair
 -- ticks around its dot, on both maps, even when that kind of dot is turned off.
--- The target that gets the target mark, or nil: not yourself, and not the enemy you're
--- fighting (while you're engaged, an enemy target is the one you're attacking).
+-- The target that gets the target mark, or nil (nothing targeted, or you target yourself).
 function pos_hash.MarkTargetIdx()
     local ok_bool, idx = pcall(function ()
         local mm = AshitaCore:GetMemoryManager();
@@ -1489,8 +1488,6 @@ function pos_hash.MarkTargetIdx()
         if (t_idx == my_idx) then return nil; end
         local entity = mm:GetEntity();
         if (bit.band(entity:GetRenderFlags0(t_idx) or 0, 0x200) == 0) then return nil; end
-        local engaged_bool = my_idx ~= nil and my_idx > 0 and (entity:GetStatus(my_idx) or 0) == 1;
-        if (engaged_bool and bit.band(entity:GetSpawnFlags(t_idx) or 0, 0x10) ~= 0) then return nil; end
         return t_idx;
     end);
     if (ok_bool) then return idx; end
