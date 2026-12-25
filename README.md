@@ -162,6 +162,7 @@ Click **Record path** (in the map window or the manager) or type `/mn rec` to re
 - **Pause** / **Resume** stops and starts the dots. Pick the path color, then type the note's name and details.
 - If you change zones, the part in the old zone is saved and recording goes on in the new zone as "(part 2)" and so on.
 - Click **Save note** when you're done. The note's pin sits at the start of the path with the name and details, the path stays on the map as a trail of dots, and each mark becomes its own pin. **Cancel** throws the recording away.
+- To delete a recorded path, right-click any of its pins and pick **Delete whole path**, or use **Delete whole path** in the note editor or **Delete path** in the notes manager. It asks once more, then removes the start pin, the dots and all the marks together.
 - Saved paths (trail, dots and pins) show or hide with the **Recorded paths** checkbox, like coffer spots or EXP camps. The checkbox under the map buttons or in the minimap's **Dots** menu sets just that zone's map; the one in the manager (or `/mn paths`) sets all maps. The path you're recording always shows.
 
 | Command | What it does |

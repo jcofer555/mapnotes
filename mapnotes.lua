@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.67';
+addon.version   = '2.68';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -2438,6 +2438,31 @@ local function DeleteNote(zone_str, id_str)
     Save();
 end
 
+-- Deletes a whole recorded path: its start note (with the dots) and all its marks.
+-- Returns how many notes were removed.
+function pos_hash.DeletePath(zone_str, id_str)
+    local notes_hash = state_hash.zones[zone_str];
+    if (notes_hash == nil or notes_hash[id_str] == nil) then return 0; end
+    local group_str = notes_hash[id_str].group;
+    local ids_arr = { };
+    for other_id_str, note_hash in pairs(notes_hash) do
+        if (other_id_str == id_str or (group_str ~= nil and note_hash.group == group_str)) then table.insert(ids_arr, other_id_str); end
+    end
+    local name_str = nil;
+    for _, other_id_str in ipairs(ids_arr) do
+        local note_hash = notes_hash[other_id_str];
+        if (type(note_hash.path) == 'table' or name_str == nil) then name_str = ((note_hash.text or ''):match('^[^\n]*') or ''); end
+        notes_hash[other_id_str] = nil;
+        local edit_hash = state_hash.edit_hash;
+        if (edit_hash ~= nil and edit_hash.zone_str == zone_str and edit_hash.id_str == other_id_str) then state_hash.edit_hash = nil; end
+        local t = state_hash.target_hash;
+        if (t ~= nil and t.zone_str == zone_str and t.id_str == other_id_str) then SetTarget(nil); end
+    end
+    Save();
+    Log(('Deleted the recorded path "%s" (%d note%s, with its dots).'):fmt(name_str or '?', #ids_arr, #ids_arr == 1 and '' or 's'));
+    return #ids_arr;
+end
+
 -- Shows or hides the text of every note in a zone (the pins always show).
 -- Recorded paths are left out: they have their own toggle (pos_hash.DrawPathsToggle).
 local function SetZoneShown(zone_str, shown_bool)
@@ -3135,6 +3160,7 @@ local function DrawEditor()
     local open_bool   = { true };
     local done_bool   = false;
     local delete_bool = false;
+    local delete_path_bool = false;
     local show_bool   = false;
 
     KeepOnTop();
@@ -3203,11 +3229,26 @@ local function DrawEditor()
         show_bool = imgui.Button('Find on map');
         imgui.SameLine();
         delete_bool = imgui.Button('Delete note');
+        -- A recorded path: delete it all (start pin, dots and marks), after a second click.
+        if (pos_hash.NoteKind(note_hash) == 'paths') then
+            imgui.SameLine();
+            if (edit_hash.path_confirm_bool) then
+                if (imgui.Button('Sure? Delete path##mapnotes_edit_delpath')) then delete_path_bool = true; end
+                if (imgui.IsItemHovered()) then imgui.SetTooltip('Click again to delete this whole recorded path.'); end
+            elseif (imgui.Button('Delete whole path##mapnotes_edit_delpath')) then
+                edit_hash.path_confirm_bool = true;
+            end
+            if (not edit_hash.path_confirm_bool and imgui.IsItemHovered()) then
+                imgui.SetTooltip('Delete this recorded path: its start pin, its dots and all its marks.');
+            end
+        end
     end
     imgui.End();
 
     if (show_bool) then ShowZoneMap(edit_hash.zone_str, edit_hash.id_str); end
-    if (delete_bool) then
+    if (delete_path_bool) then
+        pos_hash.DeletePath(edit_hash.zone_str, edit_hash.id_str);
+    elseif (delete_bool) then
         DeleteNote(edit_hash.zone_str, edit_hash.id_str);
     elseif (done_bool or not open_bool[1]) then
         state_hash.edit_hash = nil;
@@ -3886,6 +3927,7 @@ local function DrawViewer()
     local edit_str      = nil;     -- note to open in the editor after drawing
     local menu_str      = nil;     -- note whose right-click menu opens this frame
     local remove_str    = nil;     -- note to remove after drawing
+    local remove_path_str = nil;   -- recorded path to delete after drawing (any of its notes)
     local new_zone_str  = nil;     -- zone picked from the dropdown
     local picked_id_str = nil;     -- note picked from the dropdown
     local add_hash  = nil;     -- { mx, my } for a note added by double-click
@@ -4316,6 +4358,19 @@ local function DrawViewer()
                         SetTarget(zone_str, state_hash.menu_id_str);
                     end
                     if (imgui.Selectable('Remove note##mapnotes_menu_remove')) then remove_str = state_hash.menu_id_str; end
+                    -- A recorded path: delete all of it. The first click asks to be sure.
+                    if (pos_hash.NoteKind(menu_note_hash) == 'paths') then
+                        local stay_int = ImGuiSelectableFlags_DontClosePopups or 0;
+                        if (state_hash.menu_path_confirm_str == state_hash.menu_id_str) then
+                            if (imgui.Selectable('Sure? Delete the whole path##mapnotes_menu_delpath')) then
+                                remove_path_str = state_hash.menu_id_str;
+                                state_hash.menu_path_confirm_str = nil;
+                            end
+                        elseif (imgui.Selectable('Delete whole path##mapnotes_menu_delpath', false, stay_int)) then
+                            state_hash.menu_path_confirm_str = state_hash.menu_id_str;
+                        end
+                        if (imgui.IsItemHovered()) then imgui.SetTooltip('Delete this recorded path: its start pin, its dots and all its marks.'); end
+                    end
                 end
                 imgui.EndPopup();
             end
@@ -4365,6 +4420,7 @@ local function DrawViewer()
     end
     if (edit_str ~= nil) then OpenEditor(zone_str, edit_str); end
     if (remove_str ~= nil) then DeleteNote(zone_str, remove_str); end
+    if (remove_path_str ~= nil) then pos_hash.DeletePath(zone_str, remove_path_str); end
     if (add_hash ~= nil) then AddNote(nil, zone_str, state_hash.viewer_floor_int, add_hash.mx, add_hash.my); end
 end
 
@@ -4963,7 +5019,7 @@ local function DrawManager()
                     local t = (notes_hash[id_str].text or ''):gsub('%s+', ' '):sub(1, 40);
                     text_w = math.max(text_w, GetPair(imgui.CalcTextSize(t .. '  (placed when you visit)  (this character)')) or 0);
                 end
-                local list_w = Clamp(text_w + 170, 320, 900);
+                local list_w = Clamp(text_w + (pos_hash.ZoneHasPaths(zone_str) and 255 or 170), 320, 900);
                 imgui.BeginChild('##mapnotes_mgr_list', { list_w, row_h * list_rows_int + 4 }, ImGuiChildFlags_Borders or ImGuiChildFlags_Border or true);
             end
             for _, id_str in ipairs(ids_arr) do
@@ -4979,6 +5035,19 @@ local function DrawManager()
                 imgui.SameLine();
                 local delete_bool = imgui.Button('Delete##' .. id_str);
                 imgui.SameLine();
+                -- Recorded paths: delete the whole path (start pin, dots and marks), after a second click.
+                local delete_path_bool = false;
+                if (pos_hash.NoteKind(note_hash) == 'paths') then
+                    local key_str = zone_str .. ':' .. id_str;
+                    if (state_hash.mgr_path_confirm_str == key_str) then
+                        delete_path_bool = imgui.Button('Sure?##mapnotes_mgr_delpath_' .. id_str);
+                        if (imgui.IsItemHovered()) then imgui.SetTooltip('Click again to delete this whole recorded path.'); end
+                    else
+                        if (imgui.Button('Delete path##mapnotes_mgr_delpath_' .. id_str)) then state_hash.mgr_path_confirm_str = key_str; end
+                        if (imgui.IsItemHovered()) then imgui.SetTooltip('Delete this recorded path: its start pin, its dots and all its marks.'); end
+                    end
+                    imgui.SameLine();
+                end
                 local text_str = (note_hash.text:gsub('%s+', ' '):sub(1, 40));
                 if (text_str == '') then text_str = '(empty)'; end
                 if (note_hash.pending and not note_hash.guess) then text_str = text_str .. '  (placed when you visit)'; end
@@ -4989,6 +5058,11 @@ local function DrawManager()
                 if (view_bool) then ShowZoneMap(zone_str, id_str); end
                 if (edit_bool) then OpenEditor(zone_str, id_str); end
                 if (delete_bool) then DeleteNote(zone_str, id_str); end
+                if (delete_path_bool) then
+                    state_hash.mgr_path_confirm_str = nil;
+                    pos_hash.DeletePath(zone_str, id_str);
+                    break;      -- the list changed under us; it redraws next frame
+                end
             end
             if (scroll_bool) then imgui.EndChild(); end
         end
