@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.68';
+addon.version   = '2.69';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1190,16 +1190,17 @@ end
 
 -- Members too far away to be loaded: the server tells the game where they are when the
 -- game's map asks (packet 0x0D2 out, one 0x0A0 back per member in the zone). We ask the
--- same way while our map or party list is open, and keep the answers here by server id.
+-- same way while our full map, minimap or party list is showing, and keep the answers here
+-- by server id. (Times are wall-clock seconds, pos_hash.Now.)
 local far_hash      = { };      -- far_hash[server id] = { zone_str, x, y, z, at }
 local far_max_age   = 12;       -- seconds an answer stays good
-local far_every_num = 3;        -- seconds between requests
+local far_every_num = 2;        -- seconds between requests
 local far_last_num  = 0;
 
 local function GetFarSpot(party, i, zone_str)
     local id_int = party:GetMemberServerId(i);
     local far_spot = id_int ~= nil and far_hash[id_int] or nil;
-    if (far_spot ~= nil and far_spot.zone_str == zone_str and os.clock() - far_spot.at < far_max_age) then
+    if (far_spot ~= nil and far_spot.zone_str == zone_str and pos_hash.Now() - far_spot.at < far_max_age) then
         return far_spot;
     end
     return nil;
@@ -1207,9 +1208,10 @@ end
 
 local function RequestFarSpots()
     if (not config_hash.far_party) then return; end
-    if (not (state_hash.viewer_open_bool[1] or state_hash.party_open_bool[1])) then return; end
+    local mini_bool = pos_hash.Now() - (pos_hash.mini_drawn_at or -9) < 1;     -- the minimap is showing
+    if (not (state_hash.viewer_open_bool[1] or state_hash.party_open_bool[1] or mini_bool)) then return; end
     if (not (config_hash.show_party or config_hash.show_alliance or config_hash.mini_show_party or config_hash.mini_show_alliance or state_hash.party_open_bool[1])) then return; end
-    local now_num = os.clock();
+    local now_num = pos_hash.Now();
     if (now_num - far_last_num < far_every_num) then return; end
     far_last_num = now_num;
     pcall(function ()
@@ -1394,11 +1396,12 @@ pos_hash.ent_scan_at = 0;
 pos_hash.ent_pic     = { };     -- ent_pic[index] = { zone, at, pic } which floor an entity is on
 pos_hash.in_mog_bool = false;   -- you're inside a Mog House (from the zone-in packet)
 
--- Who is loaded near you. The list is refreshed 4 times a second; spots are read
--- fresh every frame when drawing so the dots move smoothly.
+-- Who is loaded near you. The list is refreshed 10 times a second (by the wall clock:
+-- os.clock counts CPU time, which can run far slower than real time, so the list used to
+-- lag seconds behind); spots are read fresh every frame so the dots move smoothly.
 function pos_hash.ScanEntities(zone_str)
-    local now_num = os.clock();
-    if (pos_hash.ent_zone == zone_str and now_num - pos_hash.ent_scan_at < 0.25) then return pos_hash.ent_list; end
+    local now_num = pos_hash.Now();
+    if (pos_hash.ent_zone == zone_str and now_num - pos_hash.ent_scan_at < 0.1) then return pos_hash.ent_list; end
     pos_hash.ent_scan_at, pos_hash.ent_zone = now_num, zone_str;
     local list_arr = { };
     do  -- every kind is listed; each map picks which to draw
@@ -1448,18 +1451,18 @@ function pos_hash.DrawEntities(draw_list, zone_str, floor_int, origin_x, origin_
     local entity = AshitaCore:GetMemoryManager():GetEntity();
     local color_hash = { };
     for key_str, color_arr in pairs(pos_hash.ent_colors) do color_hash[key_str] = ToColor(color_arr); end
-    local now_num, tip_str = os.clock(), nil;
+    local now_num, tip_str = pos_hash.Now(), nil;
     local want_hash = { mob = pos_hash.Opt('show_mobs'), npc = pos_hash.Opt('show_npcs'), pc = pos_hash.Opt('show_pcs') };
     for _, ent in ipairs(list_arr) do
         local x_num, y_num = entity:GetLocalPositionX(ent.idx), entity:GetLocalPositionY(ent.idx);
         if (want_hash[ent.kind] and x_num ~= nil and (x_num ~= 0 or y_num ~= 0)) then
             local on_bool = true;
             if (multi_bool) then
-                -- Which floor: asked once a second per entity (staggered so it's spread out).
+                -- Which floor: asked about 3 times a second per entity (staggered so it's spread out).
                 local memo = pos_hash.ent_pic[ent.idx];
-                if (memo == nil or memo.zone ~= zone_str or now_num - memo.at > 1) then
+                if (memo == nil or memo.zone ~= zone_str or now_num - memo.at > 0.3) then
                     local game_floor = GetGameFloor(x_num, y_num, entity:GetLocalPositionZ(ent.idx));
-                    memo = { zone = zone_str, at = now_num + (ent.idx % 8) * 0.05, pic = game_floor and calib_hash.floor_pic[game_floor] or nil };
+                    memo = { zone = zone_str, at = now_num + (ent.idx % 8) * 0.02, pic = game_floor and calib_hash.floor_pic[game_floor] or nil };
                     pos_hash.ent_pic[ent.idx] = memo;
                 end
                 on_bool = (memo.pic == floor_int);
@@ -1527,7 +1530,7 @@ end
 -- (another floor, a warp) snap straight there.
 function pos_hash.SmoothMe(zone_str, pic_int, mx_num, my_num)
     local s = pos_hash.me_smooth;
-    local now_num = os.clock();
+    local now_num = pos_hash.Now();
     if (s == nil or s.zone ~= zone_str or s.pic ~= pic_int or now_num - s.at > 0.5
         or math.abs(s.mx - mx_num) + math.abs(s.my - my_num) > 0.03) then
         pos_hash.me_smooth = { zone = zone_str, pic = pic_int, mx = mx_num, my = my_num, at = now_num };
@@ -4470,6 +4473,7 @@ local function DrawMinimap()
     local snap_ok, snap_mod = pcall(require, 'winsnap');
     if (snap_ok and type(snap_mod) == 'table' and pos_hash.mini_moving) then pcall(snap_mod.Before, 'mapnotes:minimap'); end
     state_hash.minimap_open_arr[1] = true;
+    pos_hash.mini_drawn_at = pos_hash.Now();
     -- A thin frame: little padding and no border around the map.
     local styles_int = 0;
     if (ImGuiStyleVar_WindowPadding ~= nil) then imgui.PushStyleVar(ImGuiStyleVar_WindowPadding, { 3, 3 }); styles_int = styles_int + 1; end
@@ -5517,7 +5521,7 @@ ashita.events.register('packet_in', 'mapnotes_packet_in_cb', function (e)
         local x_num    = ffi.cast('const float*', ptr + 0x0C)[0];
         local h_num    = ffi.cast('const float*', ptr + 0x10)[0];
         local y_num    = ffi.cast('const float*', ptr + 0x14)[0];
-        far_hash[tonumber(id_int)] = { zone_str = tostring(zone_int), x = x_num, y = y_num, z = h_num, at = os.clock() };
+        far_hash[tonumber(id_int)] = { zone_str = tostring(zone_int), x = x_num, y = y_num, z = h_num, at = pos_hash.Now() };
     end);
 end);
 
