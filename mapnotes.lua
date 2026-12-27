@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.69';
+addon.version   = '2.70';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -93,7 +93,8 @@ local default_settings_hash = T{
     zones       = T{ },
     new_char    = false,    -- new notes are for this character only (otherwise shared)
     auto_open   = true,     -- open this map whenever the game's map opens
-    replace_map = true,     -- ...and close the game's map (presses cancel for it)
+    replace_map = true,
+    me_fade     = 35,       -- % of your marker left visible while a target is marked (100 = no fade)     -- ...and close the game's map (presses cancel for it)
     map_zoom    = 100,      -- map size in percent of 512 pixels
     hug_map     = true,     -- the map window fits snugly around the map; resizing it resizes the map
     hide_typing = true,     -- hide Map Notes windows while you type in the game's chat line
@@ -1567,7 +1568,11 @@ function pos_hash.DrawMe(draw_list, cx, cy, yaw_num, mx_num, my_num)
     local side_a = { hx + px * r_num, hy + py * r_num };
     local side_b = { hx - px * r_num, hy - py * r_num };
     -- Dimmed while someone else has the target mark, so their dot is easier to see.
-    local a = pos_hash.MarkTargetIdx() ~= nil and 0.35 or 1;
+    local a = pos_hash.MarkTargetIdx() ~= nil and Clamp(config_hash.me_fade or 35, 0, 100) / 100 or 1;
+    if (a <= 0) then
+        if (pos_hash.Opt('grid_on_me') and mx_num ~= nil) then pos_hash.DrawGridLabel(draw_list, cx, cy, GridName(mx_num, my_num)); end
+        return;
+    end
     local shade_int = ToColor({ 0.00, 0.10, 0.10, 0.45 * a });
     local edge_int  = ToColor({ 0.80, 0.95, 0.92, a });     -- light edge  (200, 240, 232)
     local fill_int  = ToColor({ 0.30, 0.78, 0.70, a });     -- teal        (76, 200, 178)
@@ -1613,6 +1618,19 @@ function pos_hash.DrawGridLabel(draw_list, cx, cy, text_str)
     if (not ok_bool) then error(err); end
 end
 
+-- How strongly your own marker fades while a target is marked: a slider showing how much of
+-- it stays visible (100% = no fade). Used in the manager and the grid Style popup.
+function pos_hash.DrawFadeSlider(id_str)
+    local fade_arr = { Clamp(config_hash.me_fade or 35, 0, 100) };
+    if (imgui.SliderInt('Me while targeting##mapnotes_me_fade_' .. id_str, fade_arr, 0, 100, '%d%%')) then
+        config_hash.me_fade = fade_arr[1];
+        state_hash.dirty_bool = true;
+    end
+    if (imgui.IsItemHovered()) then
+        imgui.SetTooltip('How visible your own marker stays while something you target has the target mark.\n100% = no fade, 0% = hidden until you clear your target. /mn fade <0-100>');
+    end
+end
+
 -- Settings for that label (the Style button next to "Grid above me").
 function pos_hash.DrawGridStyle()
     local changed_bool = false;
@@ -1634,6 +1652,7 @@ function pos_hash.DrawGridStyle()
     local off_arr = { Clamp(config_hash.grid_offset or 26, 10, 60) };
     if (imgui.SliderInt('Height##mapnotes_grid_off', off_arr, 10, 60)) then config_hash.grid_offset = off_arr[1]; changed_bool = true; end
     if (imgui.IsItemHovered()) then imgui.SetTooltip('How far above your arrow it sits.'); end
+    pos_hash.DrawFadeSlider('style');
     imgui.PopItemWidth();
     local edge_arr = { config_hash.grid_outline ~= false };
     if (imgui.Checkbox('Dark edge##mapnotes_grid_edge', edge_arr)) then config_hash.grid_outline = edge_arr[1]; changed_bool = true; end
@@ -4911,6 +4930,11 @@ local function DrawManager()
             config_hash.show_me = me_arr[1];
             Save();
         end
+        imgui.Indent(20);
+        imgui.PushItemWidth(150);
+        pos_hash.DrawFadeSlider('mgr');
+        imgui.PopItemWidth();
+        imgui.Unindent(20);
 
         local auto_arr = { config_hash.auto_open };
         if (imgui.Checkbox('Use this map instead of the game map', auto_arr)) then
@@ -5253,6 +5277,10 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         SetZoneShown(GetZone(), false);
     elseif (action_str == 'size' and tonumber(args_arr[3]) ~= nil) then
         SetFontSize(tonumber(args_arr[3]));
+    elseif (action_str == 'fade') then
+        local n = tonumber(args_arr[3]);
+        if (n ~= nil) then config_hash.me_fade = Clamp(math.floor(n + 0.5), 0, 100); Save(); end
+        Log(('Your marker while targeting: %d%% visible (100 = no fade).'):fmt(Clamp(config_hash.me_fade or 35, 0, 100)));
     elseif (action_str == 'autoopen') then
         config_hash.auto_open = not config_hash.auto_open;
         Save();

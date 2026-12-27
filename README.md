@@ -103,7 +103,7 @@ It shows the same kinds of pins, your arrow, dots and the line to a selected not
 
 On the map of the zone you're in, the same marker as the game's map shows where you are: a teal teardrop pin with a light edge, its point showing the way you're facing. It glides smoothly as you move, and with **Grid above me** on (the default) your grid square, like `J-6`, floats above it.
 
-Around you, dots show what the game has loaded nearby, like the game's own map: **enemies** in red, **NPCs** in green and **other players** in blue, as small dots in the same colors as the game's map (dead enemies and doors are left out). With **Line to target** on (the default; a checkbox under the full map's buttons and in the minimap's Dots menu, set separately for each, or `/mn tline`), a yellow dashed line also shows the way to walk from you to your target, following walkable paths like the line to a note. Whatever you target gets the game map's target mark (four short blue bars around its dot, like a + with the middle open) on both maps, even if that kind of dot is turned off, and your own marker dims while it shows so the target stands out. Hover a dot for its name. Each kind has its own checkbox under the map buttons and in the minimap's **Dots** menu. When you open the map for your own zone, it opens on the floor you're on and scrolls to you.
+Around you, dots show what the game has loaded nearby, like the game's own map: **enemies** in red, **NPCs** in green and **other players** in blue, as small dots in the same colors as the game's map (dead enemies and doors are left out). With **Line to target** on (the default; a checkbox under the full map's buttons and in the minimap's Dots menu, set separately for each, or `/mn tline`), a yellow dashed line also shows the way to walk from you to your target, following walkable paths like the line to a note. Whatever you target gets the game map's target mark (four short blue bars around its dot, like a + with the middle open) on both maps, even if that kind of dot is turned off, and your own marker fades while it shows so the target stands out. How much it fades is the **Me while targeting** slider (100% = no fade, 0% = hidden; default 35%) in the manager under **Show where I am on the map** and in the grid **Style** popup, or `/mn fade <0-100>`. Hover a dot for its name. Each kind has its own checkbox under the map buttons and in the minimap's **Dots** menu. When you open the map for your own zone, it opens on the floor you're on and scrolls to you.
 
 | Control | What it does |
 | --- | --- |
@@ -242,6 +242,7 @@ The note editor lets you:
 | `/mn nmalerts` | Turn the NM chat alerts on or off (on by default) |
 | `/mn route` | Make the line to a note follow walkable paths, or go straight (on by default) |
 | `/mn tline` | Turn the walking line to what you target on or off on both maps (on by default) |
+| `/mn fade <0-100>` | How visible your own marker stays while a target is marked (100 = no fade, default 35) |
 | `/mn far` | Turn asking the server for far-away party/alliance positions on or off (on by default) |
 | `/mn ping` | Turn the party ping when the full map opens on or off (on by default) |
 | `/mn typing` | Turn hiding Map Notes windows while you type in chat on or off (on by default; the minimap always stays) |
