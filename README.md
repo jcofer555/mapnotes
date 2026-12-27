@@ -54,6 +54,7 @@ In the map window:
 | Click a note's text | Edit the note |
 | Double-click an empty spot on the map | Add a note there |
 | **Add note** button | Add a note near the middle of the map |
+| **Manager** button | Open or close the notes manager, the same as typing `/mapnotes` or `/mn`. On the minimap it's **Notes manager** at the bottom of the **Dots** menu |
 | **Show all notes** / **Hide all notes** | Show or hide the text of every note in the zone. Recorded paths are left alone |
 | **Path notes** | Shows only in zones with paths you saved with Record path. Shows or hides those paths' notes (start pins and marks) in this zone. Their dots are under **Recorded paths** in the map's options |
 | Zone dropdown | Switch to any zone that has a map or notes. Type in the search box to filter the list |

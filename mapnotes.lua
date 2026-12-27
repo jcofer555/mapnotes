@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.70';
+addon.version   = '2.71';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -4102,6 +4102,9 @@ local function DrawViewer()
         if (imgui.Button('Search##mapnotes_viewer_search')) then state_hash.search_open_bool[1] = not state_hash.search_open_bool[1]; end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Find notes, EXP camps or coffer spots by type and text.'); end
         imgui.SameLine();
+        if (imgui.Button('Manager##mapnotes_viewer_mgr')) then state_hash.manager_open_bool[1] = not state_hash.manager_open_bool[1]; end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Open or close the notes manager (the same as typing /mapnotes or /mn).'); end
+        imgui.SameLine();
         if (imgui.Button('Show all notes')) then SetZoneShown(zone_str, true); end
         imgui.SameLine();
         if (imgui.Button('Hide all notes')) then SetZoneShown(zone_str, false); end
@@ -4552,6 +4555,12 @@ local function DrawMinimap()
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Choose what shows: enemies, NPCs, players, party, recorded paths,\nyour grid square above your arrow...'); end
         if (ComboOpened(imgui.BeginPopup('##mapnotes_mini_dots_menu'))) then
             pos_hash.DrawDotToggles('mini', false, zone_str);
+            imgui.Separator();
+            if (imgui.SmallButton('Notes manager##mapnotes_mini_mgr')) then
+                state_hash.manager_open_bool[1] = not state_hash.manager_open_bool[1];
+                imgui.CloseCurrentPopup();
+            end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Open or close the notes manager (/mapnotes or /mn).'); end
             imgui.EndPopup();
         end
         imgui.SameLine(0, 3);
