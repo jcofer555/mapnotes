@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.75';
+addon.version   = '2.76';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -94,6 +94,7 @@ local default_settings_hash = T{
     new_char    = false,    -- new notes are for this character only (otherwise shared)
     auto_open   = true,     -- open this map whenever the game's map opens
     replace_map = true,
+    bst_game_map = true,    -- main job Beastmaster: Map in the game's menu keeps the game's own map (for its Widescan)
     grid_rulers = true,     -- keep the grid letters / numbers in view at the full map's edges
     me_fade     = 35,       -- % of your marker left visible while a target is marked (100 = no fade)     -- ...and close the game's map (presses cancel for it)
     map_zoom    = 100,      -- map size in percent of 512 pixels
@@ -5099,6 +5100,15 @@ local function DrawManager()
                 Save();
             end
             if (imgui.IsItemHovered()) then imgui.SetTooltip('Picking Map from the game menu opens this map and closes the game\'s map\n(mapnotes presses cancel for you). Off: both stay open side by side.'); end
+            -- Only there while your main job is Beastmaster.
+            if (pos_hash.IsBst()) then
+                local bst_arr = { config_hash.bst_game_map ~= false };
+                if (imgui.Checkbox('Beastmaster: keep the game\'s map for Widescan', bst_arr)) then
+                    config_hash.bst_game_map = bst_arr[1];
+                    Save();
+                end
+                if (imgui.IsItemHovered()) then imgui.SetTooltip('Picking Map from the game menu opens only the game\'s own map, so you can use\nits Widescan. /map and /mn map still open this map.\nOnly for Beastmaster as your main job.'); end
+            end
             imgui.Unindent(20);
         end
 
@@ -5248,12 +5258,22 @@ local function DrawManager()
     imgui.End();
 end
 
+-- Beastmaster as the main job (9; a subjob doesn't count) with the option on: the game's own
+-- map is left alone when it opens, so its Widescan can be used. mapnotes does no scanning.
+function pos_hash.IsBst()
+    local ok_bool, job_int = pcall(function () return AshitaCore:GetMemoryManager():GetPlayer():GetMainJob(); end);
+    return ok_bool and job_int == 9;
+end
+function pos_hash.KeepGameMap()
+    return config_hash.bst_game_map ~= false and pos_hash.IsBst();
+end
+
 -- Opens the map window for the current zone when the game's map opens,
 -- and closes it again when the game's map closes (if it opened that way).
 local function FollowGameMap()
     if (menu_ptr_int == 0) then return; end
     local open_bool = IsMapOpen();
-    if (config_hash.auto_open and open_bool and not state_hash.map_was_open_bool) then
+    if (config_hash.auto_open and open_bool and not state_hash.map_was_open_bool and not pos_hash.KeepGameMap()) then
         if (not state_hash.viewer_open_bool[1]) then
             local zone_str = GetZone();
             if (zone_str ~= nil) then
