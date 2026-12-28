@@ -64,6 +64,7 @@ In the map window:
 | **Map size** slider, or the **mouse wheel** over the map | Set how big the map is, from 25% to 400% (100% is 512 pixels). The wheel keeps the spot under the mouse in place. A map bigger than the screen scrolls |
 | **Fit to screen** (or **Fit to window** when Window fits map is off) | Make the map as big as the screen allows, or as big as the window is now |
 | **Window fits map** | The map window wraps around the map and grows or shrinks with it |
+| Grid letters and numbers | When you zoom in and scroll away from the map's top or left edge, or zoom out so far that the printed letters get tiny, the grid letters (A-O) stay in a strip along the top of the map area and the numbers (1-15) down the left, lined up with the squares. `/mn rulers` turns this off |
 | Typing in the game's chat line | Map Notes windows step aside so the chat shows, and come back when you finish typing (`/mn typing` turns this off) |
 | **100%** | Put the map back to its normal size |
 | **Escape** | Each press closes one window: the note editor first, then the map, the search window, the party list and the NM timers. |
@@ -243,6 +244,7 @@ The note editor lets you:
 | `/mn nmalerts` | Turn the NM chat alerts on or off (on by default) |
 | `/mn route` | Make the line to a note follow walkable paths, or go straight (on by default) |
 | `/mn tline` | Turn the walking line to what you target on or off on both maps (on by default) |
+| `/mn rulers` | Keep the grid letters and numbers in view at the full map's top and left edges, on or off (on by default) |
 | `/mn fade <0-100>` | How visible your own marker stays while a target is marked (100 = no fade, default 35) |
 | `/mn far` | Turn asking the server for far-away party/alliance positions on or off (on by default) |
 | `/mn ping` | Turn the party ping when the full map opens on or off (on by default) |

@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.73';
+addon.version   = '2.74';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -94,6 +94,7 @@ local default_settings_hash = T{
     new_char    = false,    -- new notes are for this character only (otherwise shared)
     auto_open   = true,     -- open this map whenever the game's map opens
     replace_map = true,
+    grid_rulers = true,     -- keep the grid letters / numbers in view at the full map's edges
     me_fade     = 35,       -- % of your marker left visible while a target is marked (100 = no fade)     -- ...and close the game's map (presses cancel for it)
     map_zoom    = 100,      -- map size in percent of 512 pixels
     hug_map     = true,     -- the map window fits snugly around the map; resizing it resizes the map
@@ -1695,6 +1696,61 @@ function pos_hash.DrawFadeSlider(id_str)
     end
     if (imgui.IsItemHovered()) then
         imgui.SetTooltip('How visible your own marker stays while something you target has the target mark.\n100% = no fade, 0% = hidden until you clear your target. /mn fade <0-100>');
+    end
+end
+
+-- The map pictures have the grid letters (A-O) printed along the top and the numbers (1-15)
+-- down the left, so they scroll out of view when you zoom in, and get tiny when you zoom out.
+-- This keeps them readable at the edges of the map area: a strip along the top whenever the
+-- printed letters are scrolled away or too small, and the same down the left for the numbers.
+-- Each square is 32 of the picture's 512 pixels, starting 16 in (the same grid as GridName).
+-- config grid_rulers (default on), /mn rulers.
+function pos_hash.DrawRulers(origin_x, origin_y, side_num, scroll_x, scroll_y)
+    if (config_hash.grid_rulers == false or side_num == nil or side_num <= 0) then return; end
+    local dl = imgui.GetWindowDrawList();
+    local wx, wy = GetPair(imgui.GetWindowPos());
+    local ww, wh = GetPair(imgui.GetWindowSize());
+    if (wx == nil or ww == nil) then return; end
+    local px = side_num / 512;                                -- screen pixels per picture pixel
+    local small_bool = side_num < 512 * 0.75;                 -- printed labels too small to read
+    local margin_num = 16 * px;                               -- the printed label strip
+    local top_bool  = small_bool or (scroll_y or 0) > margin_num * 0.5;
+    local left_bool = small_bool or (scroll_x or 0) > margin_num * 0.5;
+    if (not top_bool and not left_bool) then return; end
+    local th = imgui.GetTextLineHeight ~= nil and imgui.GetTextLineHeight() or 14;
+    local band_h = th + 4;
+    local band_w = (GetPair(imgui.CalcTextSize('15')) or 14) + 8;
+    local bg_int   = ToColor({ 0.10, 0.08, 0.05, 0.70 });
+    local text_int = ToColor({ 1.00, 0.92, 0.70, 1.00 });
+    local step_px = 32 * px;                                  -- one square on screen
+    if (top_bool) then
+        local x0 = wx + (left_bool and band_w or 0);
+        dl:AddRectFilled({ x0, wy }, { wx + ww, wy + band_h }, bg_int);
+        local every = math.max(1, math.ceil(((GetPair(imgui.CalcTextSize('M')) or 10) + 6) / step_px));
+        for c = 0, 14, every do
+            local cx = origin_x + (16 + 32 * c + 16) * px;
+            if (cx > x0 + 4 and cx < wx + ww - 4) then
+                local t = string.char(65 + c);
+                local tw = GetPair(imgui.CalcTextSize(t)) or 8;
+                dl:AddText({ cx - tw / 2, wy + 2 }, text_int, t);
+            end
+        end
+    end
+    if (left_bool) then
+        local y0 = wy + (top_bool and band_h or 0);
+        dl:AddRectFilled({ wx, y0 }, { wx + band_w, wy + wh }, bg_int);
+        local every = math.max(1, math.ceil((th + 2) / step_px));
+        for r = 1, 15, every do
+            local cy = origin_y + (16 + 32 * (r - 1) + 16) * px;
+            if (cy > y0 + th / 2 and cy < wy + wh - th / 2) then
+                local t = tostring(r);
+                local tw = GetPair(imgui.CalcTextSize(t)) or 8;
+                dl:AddText({ wx + (band_w - tw) / 2, cy - th / 2 }, text_int, t);
+            end
+        end
+    end
+    if (top_bool and left_bool) then
+        dl:AddRectFilled({ wx, wy }, { wx + band_w, wy + band_h }, bg_int);
     end
 end
 
@@ -4489,6 +4545,9 @@ local function DrawViewer()
                 Log('Could not draw player markers: ' .. tostring(err_str));
             end
 
+            -- Grid letters and numbers kept in view along the top and left edges.
+            pcall(pos_hash.DrawRulers, origin_x, origin_y, side_num, scroll_x, scroll_y);
+
             -- Double-click empty map to drop a new note there.
             local any_hovered_bool = imgui.IsAnyItemHovered ~= nil and imgui.IsAnyItemHovered() or false;
             if (imgui.IsWindowHovered() and not any_hovered_bool and imgui.IsMouseDoubleClicked(0)) then
@@ -5363,6 +5422,10 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         SetZoneShown(GetZone(), false);
     elseif (action_str == 'size' and tonumber(args_arr[3]) ~= nil) then
         SetFontSize(tonumber(args_arr[3]));
+    elseif (action_str == 'rulers') then
+        config_hash.grid_rulers = config_hash.grid_rulers == false;
+        Save();
+        Log('Grid letters and numbers kept at the map edges: ' .. tostring(config_hash.grid_rulers));
     elseif (action_str == 'fade') then
         local n = tonumber(args_arr[3]);
         if (n ~= nil) then config_hash.me_fade = Clamp(math.floor(n + 0.5), 0, 100); Save(); end
