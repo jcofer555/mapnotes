@@ -189,7 +189,7 @@ When you first load version 2.40, the notes of every character that has used map
 
 ## The notes manager
 
-Type `/mn` to open the manager. In it you can:
+Type `/mn` to open the manager (or use **Manager** on the full map, or **Notes manager** in the minimap's **Dots** menu). It always stays in front of the map windows; only the note editor goes in front of it. In it you can:
 
 - Add a note in your current zone, or open the map.
 - Turn **Use this map instead of the game map** on or off.

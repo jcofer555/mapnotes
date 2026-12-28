@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.74';
+addon.version   = '2.75';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -5048,7 +5048,12 @@ end
 local function DrawManager()
     if (not state_hash.manager_open_bool[1]) then return; end
 
-    KeepOnTop();
+    -- Always in front of the map windows, even with Always on top off (his ask).
+    if (config_hash.on_top) then KeepOnTop();
+    elseif (not (imgui.IsMouseDown(0) or imgui.IsMouseDown(1)) and not (imgui.IsAnyItemActive ~= nil and imgui.IsAnyItemActive())
+            and not state_hash.combo_was_open_bool) then
+        imgui.SetNextWindowFocus();
+    end
     BeforeWindow('manager');
     if (imgui.Begin('Map Notes##mapnotes_manager', state_hash.manager_open_bool, panel_flags_int)) then
         KeepOnScreen('manager');
@@ -5658,7 +5663,6 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     -- While you type in the game's chat line, Map Notes windows step aside so the chat shows.
     local typing_bool = config_hash.hide_typing and ChatInputOpen();
     state_hash.typing_bool = typing_bool;
-    if (not typing_bool) then DrawManager(); end
     TrackNpcNotes(GetZone());
     PlacePendingNotes(GetZone());
     if (state_hash.viewer_open_bool[1]) then PlacePendingNotes(state_hash.viewer_zone_str); end
@@ -5677,6 +5681,9 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
         DrawSearchWindow();
         DrawNmWindow();
         DrawRecorder();
+        -- The manager after the map windows so it stays in front of them (the note editor,
+        -- often opened from the manager, goes in front of it).
+        DrawManager();
         DrawEditor();
     end
     UpdateHudHiding();
