@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.72';
+addon.version   = '2.73';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1021,6 +1021,7 @@ end
 -- doesn't follow the pictures. Found by matching the remapster map DATs (read only)
 -- against the wiki pictures. Some zones have two floor ids that show the same picture.
 local fixed_floor_pic_hash = {
+    [26]  = { [1] = 1, [2] = 2, [3] = 3 },                           -- Tavnazian Safehold
     [140] = { [1] = 1, [15] = 2 },
     [142] = { [1] = 1, [2] = 2 },
     [143] = { [1] = 1, [2] = 2, [3] = 3 },
@@ -1032,6 +1033,7 @@ local fixed_floor_pic_hash = {
     [161] = { [2] = 2, [15] = 3 },
     [162] = { [1] = 1, [2] = 2, [3] = 3, [4] = 4 },
     [167] = { [15] = 1, [16] = 2, [17] = 3 },
+    [176] = { [1] = 1, [2] = 2, [3] = 3, [4] = 4, [5] = 5 },         -- Sea Serpent Grotto
     [184] = { [1] = 1, [2] = 2, [3] = 3, [15] = 4 },
     [192] = { [1] = 1, [2] = 2, [3] = 3, [4] = 4 },
     [195] = { [14] = 2, [15] = 1, [16] = 2, [17] = 3 },              -- The Eldieme Necropolis
