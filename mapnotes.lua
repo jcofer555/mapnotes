@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.71';
+addon.version   = '2.72';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -1083,11 +1083,72 @@ local function EdgesDiff(a_arr, b_arr)
     return worst_num;
 end
 
+-- Pso'Xja: the game has 16 map ids for 20 pictures and gives the basements (pictures 2, 4,
+-- 7, 11, 17-20) no map of their own, so the picture is worked out from your position
+-- instead. Each tower has its own middle (the game table's offsets), and height (z, which
+-- grows going down) says which level of it. Picture 16 covers two places: the entrance part of
+-- its tower and the part north-east of it, which is laid over the first (edges.alt).
+pos_hash.psoxja_towers = {
+    { x =  300, y =  -60, levels = { { 8, 1 }, { 999, 2 } } },
+    { x =  140, y = -340, levels = { { 24, 3 }, { 999, 4 } } },
+    { x =  260, y =  300, levels = { { 8, 5 }, { 24, 6 }, { 999, 7 } } },
+    { x = -340, y = -220, levels = { { 8, 8 }, { 24, 9 }, { 38, 10 }, { 999, 11 } } },
+    { x = -320, y =  300, levels = { { 8, 12 }, { 24, 13 }, { 40, 14 }, { 999, 15 } } },
+    { x = -140, y =   20, levels = { { 8, 16 } } },
+    { x =  -20, y =  180, levels = { { 8, 16 } } },
+    { x =  100, y =   20, levels = { { 8, 17 } } },
+    { x =  -20, y = -100, levels = { { 8, 18 } } },
+    { x =  -20, y =   20, levels = { { 8, 19 }, { 999, 20 } } },
+};
+
+function pos_hash.PsoXjaPic(x_num, y_num, z_num)
+    if (x_num == nil or y_num == nil or z_num == nil) then return nil; end
+    local best, best_num = nil, 130;
+    for _, tower in ipairs(pos_hash.psoxja_towers) do
+        local d_num = math.max(math.abs(x_num - tower.x), math.abs(y_num - tower.y));
+        if (d_num < best_num and z_num < tower.levels[#tower.levels][1]) then best, best_num = tower, d_num; end
+    end
+    if (best == nil) then return nil; end
+    local pic_int = nil;
+    for _, level in ipairs(best.levels) do
+        if (z_num < level[1]) then pic_int = level[2]; break; end
+    end
+    local dx_num = x_num - best.x;
+    -- The way out of the G-9 tower climbs past the level above it.
+    if (pic_int == 8 and dx_num > 62) then pic_int = 9; end
+    -- The two long side corridors of the F-7 tower slope from its top level to its lowest.
+    if (best.x == -320 and z_num >= 8) then
+        if (math.abs(dx_num) > 84) then pic_int = 15;
+        elseif (pic_int == 13 and math.abs(dx_num) > 45 and y_num > 304 and y_num < 316) then
+            pic_int = math.abs(dx_num) > 70 and 15 or 12;
+        end
+    end
+    return pic_int;
+end
+
+function pos_hash.PsoXjaCalibration()
+    local calib_hash = { pics = { }, floor_pic = { } };
+    for _, tower in ipairs(pos_hash.psoxja_towers) do
+        for _, level in ipairs(tower.levels) do
+            local pic_int = level[2];
+            calib_hash.floor_pic[pic_int] = pic_int;     -- GetGameFloor answers with the picture here
+            calib_hash.pics[pic_int] = calib_hash.pics[pic_int] or { tower.x - 320, tower.x + 320, tower.y - 320, tower.y + 320 };
+        end
+    end
+    -- Spots right of west and above south move by dx, dy before they're put on the picture.
+    calib_hash.pics[16].alt = { west = -80, south = 100, dx = -120, dy = -160 };
+    return calib_hash;
+end
+
 -- Works out, once per zone, where each of its map pictures sits in the world and
 -- which of the game's floors each picture shows.
 local function GetCalibration(zone_str)
     local calib_hash = pos_hash.calib_hash[zone_str];
     if (calib_hash ~= nil) then return calib_hash; end
+    if (zone_str == '9') then
+        pos_hash.calib_hash[zone_str] = pos_hash.PsoXjaCalibration();
+        return pos_hash.calib_hash[zone_str];
+    end
     calib_hash = { pics = { }, floor_pic = { } };
 
     local count_int = #FindMapFiles(zone_str);
@@ -1150,7 +1211,9 @@ local function GetCalibration(zone_str)
 end
 
 -- Asks the game which of the zone's maps a point is on. x, y are flat; z is height.
+-- (In Pso'Xja: which picture, see PsoXjaPic.)
 local function GetGameFloor(x_num, y_num, z_num)
+    if (GetZone() == '9') then return pos_hash.PsoXjaPic(x_num, y_num, z_num); end
     if (pos_hash.floor_func == nil) then
         pos_hash.floor_func = false;
         pcall(function ()
@@ -1284,6 +1347,8 @@ local function WorldToMap(edges_arr, x_num, y_num)
     if (edges_arr == nil) then return nil; end
     local w_num, e_num, s_num, n_num = edges_arr[1], edges_arr[2], edges_arr[3], edges_arr[4];
     if (e_num == w_num or n_num == s_num) then return nil; end
+    local alt = edges_arr.alt;
+    if (alt ~= nil and x_num > alt.west and y_num > alt.south) then x_num, y_num = x_num + alt.dx, y_num + alt.dy; end
     return (x_num - w_num) / (e_num - w_num), (n_num - y_num) / (n_num - s_num);
 end
 
@@ -2398,6 +2463,7 @@ local function OpenViewer(zone_str, floor_int)
     if (zone_str == nil) then return; end
     -- Look for map pictures again in case some were added since the last try.
     state_hash.map_files_hash[zone_str] = nil;
+    pos_hash.pad.hold, pos_hash.pad.hold_pic = floor_int ~= nil, nil;     -- opened on a given map: Follow me waits
     if (floor_int ~= nil) then
         state_hash.viewer_floor_int = floor_int;
     else
@@ -4003,6 +4069,7 @@ local function DrawViewer()
             if (my_pic_int ~= nil) then
                 state_hash.viewer_floor_int = my_pic_int;
                 state_hash.center_me_bool = true;
+                pos_hash.pad.hold = false;
             else
                 Log(here_bool and 'Your spot on this map is unknown.' or 'You are not in this zone.');
             end
@@ -4012,9 +4079,10 @@ local function DrawViewer()
         local follow_arr = { config_hash.follow_me };
         if (imgui.Checkbox('Follow me##mapnotes_follow', follow_arr)) then
             config_hash.follow_me = follow_arr[1];
+            pos_hash.pad.hold = false;
             state_hash.dirty_bool = true;
         end
-        if (imgui.IsItemHovered()) then imgui.SetTooltip('Keep the map on your floor and centered on you as you move.'); end
+        if (imgui.IsItemHovered()) then imgui.SetTooltip('Keep the map on your floor and centered on you as you move.\nFlip to another map and it stays there until you change floors or press Find me.'); end
         imgui.SameLine();
         local pad_arr = { config_hash.pad_map == true };
         if (imgui.Checkbox('Controller##mapnotes_pad', pad_arr)) then
@@ -4079,13 +4147,18 @@ local function DrawViewer()
         if (pad.floor_step ~= nil and pad.floor_step ~= 0) then
             if (#files_arr > 1) then
                 state_hash.viewer_floor_int = ((state_hash.viewer_floor_int - 1 + pad.floor_step) % #files_arr) + 1;
-                pad.pan_until = os.clock() + 4;     -- stay on the map you flipped to for a moment
+                pad.hold, pad.hold_pic = true, my_pic_int;     -- stay on the map you flipped to
             end
             pad.floor_step = 0;
         end
 
-        -- Follow me (paused for a few seconds after you flip maps with the controller).
-        local follow_bool = config_hash.follow_me and my_pic_int ~= nil and (pad.pan_until == nil or os.clock() > pad.pan_until);
+        -- Follow me. Waits while you look at another map you flipped to (arrows or controller),
+        -- until you change floors, flip back to your own map or press Find me.
+        if (pad.hold and my_pic_int ~= nil) then
+            pad.hold_pic = pad.hold_pic or my_pic_int;
+            if (pad.hold_pic ~= my_pic_int or state_hash.viewer_floor_int == my_pic_int) then pad.hold = false; end
+        end
+        local follow_bool = config_hash.follow_me and my_pic_int ~= nil and not pad.hold;
         if (follow_bool) then
             state_hash.viewer_floor_int = my_pic_int;
             state_hash.center_me_bool = true;
@@ -4127,12 +4200,14 @@ local function DrawViewer()
         if (#files_arr > 1) then
             if (imgui.ArrowButton('##mapnotes_floor_prev', ImGuiDir_Left)) then
                 state_hash.viewer_floor_int = floor_int > 1 and floor_int - 1 or #files_arr;
+                pad.hold, pad.hold_pic = true, my_pic_int;
             end
             imgui.SameLine();
             imgui.TextUnformatted(('Map %d of %d'):fmt(floor_int, #files_arr));
             imgui.SameLine();
             if (imgui.ArrowButton('##mapnotes_floor_next', ImGuiDir_Right)) then
                 state_hash.viewer_floor_int = floor_int < #files_arr and floor_int + 1 or 1;
+                pad.hold, pad.hold_pic = true, my_pic_int;
             end
         end
 

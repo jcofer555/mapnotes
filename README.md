@@ -109,7 +109,7 @@ Around you, dots show what the game has loaded nearby, like the game's own map: 
 | Control | What it does |
 | --- | --- |
 | **Find me** | Switch to your floor and scroll the map to you |
-| **Follow me** | Keep the map on your floor and centered on you as you move |
+| **Follow me** | Keep the map on your floor and centered on you as you move. If you flip to another map it stays there until you change floors or press **Find me** |
 | **Party** checkbox | Show party members (on by default): small blue dots for players, green for Trusts, like the game's map |
 | **Alliance** checkbox | Show alliance members as small blue dots (off by default) |
 | **Ping party on open** checkbox | On by default: when the full map opens, rings spread out from your party and alliance dots for a few seconds so they're easy to spot. Members whose dots are turned off don't ping. The minimap never pings on its own; use its **Ping** button. `/mn ping` turns it on or off |
