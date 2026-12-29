@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.77';
+addon.version   = '2.78';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -15,7 +15,7 @@ local d3d8     = require 'd3d8';
 ---------------------------------------------------------------------------
 local min_size_int      = 8;
 local max_size_int      = 48;
-local max_text_int      = 512;
+local max_text_int      = 1024;     -- the longest wiki notes are over 512 characters
 local panel_flags_int   = bit.bor(ImGuiWindowFlags_AlwaysAutoResize, ImGuiWindowFlags_NoSavedSettings);
 local viewer_flags_int  = bit.bor(ImGuiWindowFlags_NoSavedSettings, ImGuiWindowFlags_NoScrollbar, ImGuiWindowFlags_NoScrollWithMouse);
 -- NoMove on the map area so dragging on it never drags the whole window.
@@ -93,10 +93,10 @@ local default_settings_hash = T{
     zones       = T{ },
     new_char    = false,    -- new notes are for this character only (otherwise shared)
     auto_open   = true,     -- open this map whenever the game's map opens
-    replace_map = true,
+    replace_map = true,     -- ...and close the game's map (presses cancel for it)
     bst_game_map = true,    -- main job Beastmaster: Map in the game's menu keeps the game's own map (for its Widescan)
     grid_rulers = true,     -- keep the grid letters / numbers in view at the full map's edges
-    me_fade     = 35,       -- % of your marker left visible while a target is marked (100 = no fade)     -- ...and close the game's map (presses cancel for it)
+    me_fade     = 35,       -- % of your marker left visible while a target is marked (100 = no fade)
     map_zoom    = 100,      -- map size in percent of 512 pixels
     hug_map     = true,     -- the map window fits snugly around the map; resizing it resizes the map
     hide_typing = true,     -- hide Map Notes windows while you type in the game's chat line
@@ -230,9 +230,57 @@ function share.ReadRev()
 end
 
 function share.ReadDisk()
-    local ok_bool, result = pcall(dofile, share.Path());
+    local path_str = share.Path();
+    -- Only the new copy is there: the game stopped halfway through a save (see WriteFile).
+    if (not ashita.fs.exists(path_str)) then path_str = path_str .. '.tmp'; end
+    local ok_bool, result = pcall(dofile, path_str);
     if (ok_bool and type(result) == 'table') then return result; end
     return nil;
+end
+
+-- The file is written next to the old one and then takes its place, so a crash halfway
+-- through a save (or another game window reading it) never leaves half a file.
+function share.WriteFile(text_str)
+    local path_str = share.Path();
+    local tmp_str  = path_str .. '.tmp';
+    local file = io.open(tmp_str, 'w');
+    if (file == nil) then
+        pcall(ashita.fs.create_directory, share.Dir());
+        file = io.open(tmp_str, 'w');
+    end
+    if (file == nil) then return false; end
+    local wrote_bool = file:write(text_str);
+    if (not file:close() or not wrote_bool) then os.remove(tmp_str); return false; end
+    os.remove(path_str);
+    if (os.rename(tmp_str, path_str)) then return true; end
+    -- The old file is held open by something: write over it instead.
+    file = io.open(path_str, 'w');
+    if (file == nil) then return false; end
+    file:write(text_str);
+    file:close();
+    os.remove(tmp_str);
+    return true;
+end
+
+-- A notes file that can't be read is about to be replaced: keep a copy of it.
+function share.KeepDamaged()
+    local file = io.open(share.Path(), 'rb');
+    if (file == nil) then return; end
+    local text_str = file:read('*a') or '';
+    file:close();
+    local copy_str = share.Dir() .. 'shared_notes_damaged_' .. os.date('%Y%m%d_%H%M%S') .. '.lua';
+    file = io.open(copy_str, 'wb');
+    if (file == nil) then return; end
+    file:write(text_str);
+    file:close();
+    Log('The shared notes file could not be read. A copy of it was kept: ' .. copy_str);
+end
+
+-- Two notes with the same id: are they the same note?
+function share.SameNote(a_hash, b_hash)
+    return a_hash.text == b_hash.text and a_hash.floor == b_hash.floor
+        and math.abs((tonumber(a_hash.mx) or 0) - (tonumber(b_hash.mx) or 0)) < 0.0001
+        and math.abs((tonumber(a_hash.my) or 0) - (tonumber(b_hash.my) or 0)) < 0.0001;
 end
 
 -- Lua text for a value (notes hold strings, numbers, booleans and small tables).
@@ -325,6 +373,9 @@ function share.MergeDisk(disk_hash)
             if (not share.known[key_str] and (here_hash == nil or here_hash[id_str] == nil)) then
                 state_hash.zones[zone_str] = here_hash or T{ };
                 state_hash.zones[zone_str][id_str] = T(note_hash);
+            elseif (not share.known[key_str] and not share.SameNote(here_hash[id_str], note_hash)) then
+                -- Both game windows gave a new note the same number: keep both.
+                here_hash[share.NewId()] = T(note_hash);
             end
         end
     end
@@ -339,17 +390,10 @@ function share.Write()
     if (body_str == share.body and disk_rev == share.rev) then return; end
     local rev_str = ('%d-%d'):format(os.time(), math.random(100000, 999999));
     local text_str = '-- mapnotes shared notes, rev ' .. rev_str .. ' (notes every character sees)\n' .. body_str;
-    local file = io.open(share.Path(), 'w');
-    if (file == nil) then
-        pcall(ashita.fs.create_directory, share.Dir());
-        file = io.open(share.Path(), 'w');
-    end
-    if (file == nil) then
+    if (not share.WriteFile(text_str)) then
         Log('Could not save the shared notes: ' .. share.Path());
         return;
     end
-    file:write(text_str);
-    file:close();
     share.rev, share.body, share.known = rev_str, body_str, known_hash;
 end
 
@@ -464,7 +508,11 @@ end
 -- On load and on a character change: the shared notes plus this character's own.
 -- The first time, this character's old notes (and every other character's) become shared.
 function share.LoadAll()
-    local disk_hash = share.ReadDisk() or { };
+    local disk_hash = share.ReadDisk();
+    if (disk_hash == nil) then
+        share.KeepDamaged();
+        disk_hash = { };
+    end
     share.data = {
         next_id        = math.max(tonumber(disk_hash.next_id) or 1, tonumber(config_hash.next_id) or 1),
         guides_added   = disk_hash.guides_added or { },
@@ -529,6 +577,7 @@ function share.Tick()
     if (state_hash.dirty_bool or imgui.IsMouseDown(0)) then return; end
     local disk_hash = share.ReadDisk();
     if (disk_hash == nil) then return; end
+    share.data.next_id = math.max(share.data.next_id, tonumber(disk_hash.next_id) or 1);
     -- Shared notes: as the file has them. This character's own notes stay.
     local zones_hash = T{ };
     for zone_str, notes_hash in pairs(state_hash.zones) do
@@ -542,14 +591,20 @@ function share.Tick()
     for zone_str, notes_hash in pairs(disk_hash.zones or { }) do
         for id_str, note_hash in pairs(notes_hash) do
             zones_hash[zone_str] = zones_hash[zone_str] or T{ };
-            if (zones_hash[zone_str][id_str] == nil) then
+            local own_hash = zones_hash[zone_str][id_str];
+            if (own_hash ~= nil and not share.SameNote(own_hash, note_hash)) then
+                -- Same number as one of this character's own notes: ours gets a new one.
+                zones_hash[zone_str][share.NewId()] = own_hash;
+                own_hash = nil;
+                state_hash.dirty_bool = true;
+            end
+            if (own_hash == nil) then
                 note_hash.char = nil;
                 zones_hash[zone_str][id_str] = T(note_hash);
             end
         end
     end
     state_hash.zones = zones_hash;
-    share.data.next_id = math.max(share.data.next_id, tonumber(disk_hash.next_id) or 1);
     share.data.guides_added = disk_hash.guides_added or share.data.guides_added;
     share.data.guides_version = disk_hash.guides_version or share.data.guides_version;
     for name_str, v in pairs(disk_hash.migrated or { }) do share.data.migrated[name_str] = v; end
@@ -2559,7 +2614,16 @@ end
 local function OpenViewer(zone_str, floor_int)
     if (zone_str == nil) then return; end
     -- Look for map pictures again in case some were added since the last try.
+    local old_files_arr = state_hash.map_files_hash[zone_str];
     state_hash.map_files_hash[zone_str] = nil;
+    local new_files_arr = FindMapFiles(zone_str);
+    if (old_files_arr ~= nil and #old_files_arr ~= #new_files_arr) then
+        pos_hash.calib_hash[zone_str] = nil;        -- work out where the new pictures belong
+        state_hash.map_zones_arr = nil;             -- and list the zone in the dropdown
+    end
+    for _, path_str in ipairs(new_files_arr) do
+        if (state_hash.textures_hash[path_str] == false) then state_hash.textures_hash[path_str] = nil; end   -- try a failed one again
+    end
     pos_hash.pad.hold, pos_hash.pad.hold_pic = floor_int ~= nil, nil;     -- opened on a given map: Follow me waits
     if (floor_int ~= nil) then
         state_hash.viewer_floor_int = floor_int;
@@ -2972,6 +3036,10 @@ local function ShowZoneMap(zone_str, id_str)
         state_hash.highlight_hash = { zone_str = zone_str, id_str = id_str, until_num = os.time() + highlight_secs };
         SetTarget(zone_str, id_str);
         OpenViewer(zone_str, note_hash.floor or 1);
+        -- Scroll to it, for when the map is bigger than the window.
+        if (not note_hash.pending or note_hash.guess) then
+            state_hash.center_spot_hash = { zone_str = zone_str, pic = note_hash.floor or 1, mx = note_hash.mx, my = note_hash.my };
+        end
     else
         OpenViewer(zone_str);
     end
@@ -3135,7 +3203,10 @@ local function RecMark(label_str)
     local rec_hash = state_hash.rec_hash;
     if (rec_hash == nil) then return; end
     local zone_str = GetZone();
-    if (zone_str == nil or zone_str ~= rec_hash.zone_str) then return; end
+    if (zone_str == nil or zone_str ~= rec_hash.zone_str) then
+        Log('Nothing marked: the recording is in ' .. GetZoneName(rec_hash.zone_str) .. '. Resume it to go on in this zone.');
+        return;
+    end
     local name_str, x_num, y_num, z_num = nil, nil, nil, nil;
     pcall(function ()
         local index_int = AshitaCore:GetMemoryManager():GetTarget():GetTargetIndex(0);
@@ -3573,6 +3644,8 @@ local nm_hash = {
     by_name   = { },    -- zone_int .. ':' .. lower name -> { entry, role }
     by_zone   = { },    -- zone_int -> { entry, ... }
     times     = nil,    -- name -> { tod, src, zone, up, ph = { [id] = time }, phup = { [id] = time }, watch, alerted }
+    changed   = { },    -- name -> true: changed here since the times were last written
+    ph_alerted = { },   -- 'name:id' -> the PH's time of death its repop alert was printed for
     seen      = { },    -- server id -> { alive, at } for entities near you
     last_scan = 0,
     last_tick = 0,
@@ -3620,7 +3693,22 @@ local function NmLoadTimes()
     return nm_hash.times;
 end
 
+-- Another game window (another character) may have written newer times: take them, except for
+-- the NMs that changed here.
+function nm_hash.MergeTimes()
+    local times = NmLoadTimes();
+    local ok_bool, disk_hash = pcall(dofile, NmTimesPath());
+    if (not ok_bool or type(disk_hash) ~= 'table') then return; end
+    for name_str in pairs(times) do
+        if (disk_hash[name_str] == nil and not nm_hash.changed[name_str]) then times[name_str] = nil; end
+    end
+    for name_str, rec in pairs(disk_hash) do
+        if (not nm_hash.changed[name_str]) then times[name_str] = rec; end
+    end
+end
+
 local function NmSaveTimes()
+    nm_hash.MergeTimes();
     local times = NmLoadTimes();
     local lines_arr = { '-- mapnotes NM timers (times are seconds since 1970, your PC clock)', 'return {' };
     local names_arr = { };
@@ -3629,7 +3717,7 @@ local function NmSaveTimes()
     for _, name_str in ipairs(names_arr) do
         local rec = times[name_str];
         local parts_arr = { };
-        for _, key_str in ipairs({ 'tod', 'zone', 'up', 'alerted', 'phalerted' }) do
+        for _, key_str in ipairs({ 'tod', 'zone', 'up', 'alerted' }) do
             if (type(rec[key_str]) == 'number') then table.insert(parts_arr, ('%s = %d'):fmt(key_str, rec[key_str])); end
         end
         if (rec.src ~= nil) then table.insert(parts_arr, ('src = %q'):fmt(tostring(rec.src))); end
@@ -3654,6 +3742,7 @@ local function NmSaveTimes()
         if (file ~= nil) then
             file:write(table.concat(lines_arr, '\n'), '\n');
             file:close();
+            nm_hash.changed = { };
         end
     end);
 end
@@ -3661,7 +3750,15 @@ end
 local function NmRecord(name_str)
     local times = NmLoadTimes();
     times[name_str] = times[name_str] or { };
+    nm_hash.changed[name_str] = true;
     return times[name_str];
+end
+
+-- ph[0] is a repop whose placeholder isn't known (the NM died, or the ToD was set by hand).
+-- Once it's due, seeing a placeholder pop or die settles it; it would stay "due" forever otherwise.
+function nm_hash.SettlePh(entry, rec)
+    local at_int = rec.ph ~= nil and rec.ph[0] or nil;
+    if (at_int ~= nil and (entry.phr == nil or os.time() >= at_int + entry.phr - 30)) then rec.ph[0] = nil; end
 end
 
 -- "1h05m", "12m30s", "45s"
@@ -3689,7 +3786,7 @@ local function NmDied(entry, role_str, id_int, zone_int, src_str)
     end
     local rec = NmRecord(entry.name);
     if (role_str == 'nm') then
-        rec.tod, rec.src, rec.zone, rec.up, rec.alerted, rec.ph, rec.phup, rec.phalerted = now_int, src_str or 'kill', zone_int, nil, nil, { }, { }, nil;
+        rec.tod, rec.src, rec.zone, rec.up, rec.alerted, rec.ph, rec.phup = now_int, src_str or 'kill', zone_int, nil, nil, { }, { };
         -- A lottery NM takes its placeholder's spot, so the next PH is due one PH respawn after it dies.
         if (entry.kind == 'lottery' and entry.phr ~= nil) then rec.ph[0] = now_int; end
         local next_str = '';
@@ -3703,9 +3800,9 @@ local function NmDied(entry, role_str, id_int, zone_int, src_str)
         rec.ph = rec.ph or { };
         rec.phup = rec.phup or { };
         local key_int = id_int or 0;
+        nm_hash.SettlePh(entry, rec);
         rec.ph[key_int] = now_int;
         rec.phup[key_int] = nil;
-        rec.phalerted = nil;
         if (config_hash.nm_alerts and rec.watch and entry.phr ~= nil) then
             Log(('%s placeholder killed. Next pop chance at %s (%s).'):fmt(entry.name, os.date('%H:%M:%S', now_int + entry.phr), NmDuration(entry.phr)));
         end
@@ -3749,6 +3846,10 @@ local function NmScan()
     local now_num = os.clock();
     if (now_num - nm_hash.last_scan < 1) then return; end
     nm_hash.last_scan = now_num;
+    if (now_num - (nm_hash.last_merge or 0) >= 5) then
+        nm_hash.last_merge = now_num;
+        nm_hash.MergeTimes();
+    end
     local zone_str = GetZone();
     if (zone_str == nil) then nm_hash.seen = { }; return; end
     local zone_int = tonumber(zone_str);
@@ -3775,6 +3876,7 @@ local function NmScan()
                 else
                     rec.phup = rec.phup or { };
                     rec.phup[id_int] = os.time();
+                    nm_hash.SettlePh(hit.entry, rec);
                 end
                 NmSaveTimes();
             elseif (dead_bool and was ~= nil and was.alive) then
@@ -3845,7 +3947,8 @@ local function NmStatus(entry, now_int)
             due_num = entry.max - since_num;
             status_str, color_arr = ('WINDOW OPEN, %s left'):fmt(NmDuration(due_num)), nm_green_arr;
         else
-            status_str, color_arr = ('due (window opened %s ago)'):fmt(NmDuration(since_num - (entry.max or entry.min))), nm_yellow_arr;
+            status_str, color_arr = ('due (window %s %s ago)'):fmt((entry.max or entry.min) > entry.min and 'ended' or 'opened',
+                NmDuration(since_num - (entry.max or entry.min))), nm_yellow_arr;
         end
     end
 
@@ -3889,16 +3992,19 @@ local function NmTick()
         if (entry ~= nil and rec.tod ~= nil and entry.min ~= nil and rec.alerted == nil and now_int >= rec.tod + entry.min
             and now_int - (rec.tod + entry.min) < 600 and not (rec.up ~= nil and rec.up >= rec.tod)) then
             rec.alerted = now_int;
+            nm_hash.changed[name_str] = true;
             changed_bool = true;
             Log(('%s (%s): %s'):fmt(name_str, GetZoneName(tostring(rec.zone or entry.zones[1])),
                 entry.kind == 'lottery' and 'it can pop again from its placeholder now.' or 'its spawn window is open now!'));
         end
         if (entry ~= nil and rec.watch and entry.phr ~= nil and rec.ph ~= nil) then
-            for _, at_int in pairs(rec.ph) do
+            for id_int, at_int in pairs(rec.ph) do
                 local left_num = at_int + entry.phr - now_int;
-                if (left_num <= 30 and left_num > -5 and (rec.phalerted or 0) < at_int) then
-                    rec.phalerted = now_int;
-                    changed_bool = true;
+                local key_str  = name_str .. ':' .. id_int;
+                -- Once per kill, and not for one that's already back up.
+                if (left_num <= 30 and left_num > -5 and nm_hash.ph_alerted[key_str] ~= at_int
+                    and ((rec.phup or { })[id_int] or 0) < at_int) then
+                    nm_hash.ph_alerted[key_str] = at_int;
                     Log(('%s: placeholder repops in about %ds.'):fmt(name_str, math.max(0, left_num)));
                 end
             end
@@ -4091,6 +4197,7 @@ local function DrawNmWindow()
             local rec = NmLoadTimes()[clear_str];
             local watch_bool = rec and rec.watch;
             NmLoadTimes()[clear_str] = watch_bool and { watch = true } or nil;
+            nm_hash.changed[clear_str] = true;
             NmSaveTimes();
         end
 
@@ -4553,6 +4660,9 @@ local function DrawViewer()
                     if (imgui.Selectable((menu_note_hash.shown and 'Hide text' or 'Show text') .. '##mapnotes_menu_show')) then
                         menu_note_hash.shown = not menu_note_hash.shown;
                         state_hash.dirty_bool = true;
+                        -- Closing the selected note clears its line, like clicking its pin does.
+                        local sel = state_hash.target_hash;
+                        if (not menu_note_hash.shown and sel ~= nil and sel.zone_str == zone_str and sel.id_str == state_hash.menu_id_str) then SetTarget(nil); end
                     end
                     local t = state_hash.target_hash;
                     if (t ~= nil and t.zone_str == zone_str and t.id_str == state_hash.menu_id_str) then
@@ -4992,9 +5102,6 @@ local function DrawSearchWindow()
         if (placed_bool) then note_hash.shown = true; end
         state_hash.dirty_bool = true;
         ShowZoneMap(open_hash.zone_str, open_hash.id_str);
-        if (placed_bool) then
-            state_hash.center_spot_hash = { zone_str = open_hash.zone_str, pic = note_hash.floor or 1, mx = note_hash.mx, my = note_hash.my };
-        end
     end
 end
 
@@ -5031,7 +5138,9 @@ local function DrawPartyWindow()
             end
 
             local where_str;
-            if (member_hash.x == nil) then
+            if (member_hash.x == nil and me_hash ~= nil and member_hash.zone_str ~= me_hash.zone_str) then
+                where_str = 'in another zone';
+            elseif (member_hash.x == nil) then
                 where_str = config_hash.far_party and 'position not known yet' or 'too far away to see';
             else
                 where_str = ('(%s)  X %.1f  Y %.1f  Z %.1f'):fmt(GridName(mx_num, my_num), member_hash.x, member_hash.y, member_hash.z);
@@ -5102,7 +5211,7 @@ end
 local function DrawManager()
     if (not state_hash.manager_open_bool[1]) then return; end
 
-    -- Always in front of the map windows, even with Always on top off (his ask).
+    -- Always in front of the map windows, even with Always on top off.
     if (config_hash.on_top) then KeepOnTop();
     elseif (not (imgui.IsMouseDown(0) or imgui.IsMouseDown(1)) and not (imgui.IsAnyItemActive ~= nil and imgui.IsAnyItemActive())
             and not state_hash.combo_was_open_bool) then
@@ -5361,8 +5470,10 @@ local function ShowHelp()
     Log('/mn autoopen       - toggle using this map instead of the game map');
     Log('/mn me|party|alliance - toggle the markers for you, your party or your alliance');
     Log('/mn mobs|npcs|pcs  - toggle the dots for enemies, NPCs or other players');
-    Log('/mn paths          - toggle showing recorded paths');
+    Log('/mn paths          - toggle showing recorded paths (their dots and their notes)');
     Log('/mn grid           - toggle your grid square (like J-6) above your arrow');
+    Log('/mn rulers         - toggle keeping the grid letters and numbers in view at the full map\'s edges');
+    Log('/mn fade <0-100>   - how visible your marker stays while you target something (100 = no fade)');
     Log('/mn pad            - toggle LT / RT on an Xbox controller flipping the full map');
     Log('/mn clearmine      - back up and remove all your own notes (wiki notes stay)');
     Log('/mn restoremine    - bring back the notes from the last backup');
@@ -5461,7 +5572,16 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
             RecStart();
             return;
         end
-        if (state_hash.rec_hash == nil) then RecStart(); end
+        -- Marking or naming starts a recording; the rest needs one that's going.
+        local starts_bool = sub_str == 'mark' or sub_str == 'npc' or sub_str == 'door' or sub_str == 'color' or sub_str == 'colour'
+            or sub_str == 'name' or sub_str == 'title' or sub_str == 'details' or sub_str == 'detail' or sub_str == 'text';
+        if (state_hash.rec_hash == nil) then
+            if (starts_bool) then RecStart();
+            elseif (sub_str == 'pause' or sub_str == 'resume' or sub_str == 'undo' or sub_str == 'save' or sub_str == 'done') then
+                Log('Nothing is being recorded. /mn rec starts a recording.');
+                return;
+            else ShowHelp(); return; end
+        end
         local rec_hash = state_hash.rec_hash;
         if (rec_hash == nil) then return; end
         if (sub_str == 'mark' or sub_str == 'npc' or sub_str == 'door') then
@@ -5515,13 +5635,16 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
         local key_str = (action_str == 'follow' and 'follow_me') or (action_str == 'far' and 'far_party') or (action_str == 'route' and 'walk_route') or (action_str == 'typing' and 'hide_typing')
                      or (action_str == 'grid' and 'grid_on_me') or (action_str == 'pad' and 'pad_map') or (action_str == 'ping' and 'ping_on_open') or (action_str == 'tline' and 'target_line') or ('show_' .. action_str);
         config_hash[key_str] = not config_hash[key_str];
-        if (key_str == 'show_paths') then pos_hash.SetKindAll('paths', config_hash.show_paths ~= false); end
+        if (key_str == 'show_paths') then       -- the paths' notes and their dots
+            pos_hash.SetKindAll('paths', config_hash.show_paths);
+            pos_hash.SetKindAll('trails', config_hash.show_paths);
+        end
         if (config_hash['mini_' .. key_str] ~= nil) then config_hash['mini_' .. key_str] = config_hash[key_str]; end   -- both maps
         Save();
         Log(('%s: %s'):fmt(key_str, tostring(config_hash[key_str])));
-    elseif (action_str == 'wiki' and (args_arr[3] == 'add' or args_arr[3] == 'remove') and GetGuides()[args_arr[4] or ''] ~= nil) then
-        local key_str = args_arr[4];
-        if (args_arr[3] == 'add') then
+    elseif (action_str == 'wiki' and ((args_arr[3] or ''):lower() == 'add' or (args_arr[3] or ''):lower() == 'remove') and GetGuides()[(args_arr[4] or ''):lower()] ~= nil) then
+        local key_str = args_arr[4]:lower();
+        if (args_arr[3]:lower() == 'add') then
             Log(('Added %d %s notes.'):fmt(AddGuide(key_str), GetGuideName(key_str)));
         else
             Log(('Removed %d %s notes.'):fmt(RemoveGuide(key_str), GetGuideName(key_str)));
@@ -5761,7 +5884,14 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     UpdateHudHiding();
 
     -- Write to disk once the mouse is released, not on every frame of a drag.
-    if (state_hash.dirty_bool and not imgui.IsMouseDown(0)) then Save(); end
+    -- While a text box is in use, at most every 2 seconds: a save writes every shared note.
+    if (state_hash.dirty_bool and not imgui.IsMouseDown(0)) then
+        local typing_note_bool = imgui.IsAnyItemActive ~= nil and imgui.IsAnyItemActive();
+        if (not typing_note_bool or pos_hash.Now() - (state_hash.saved_at or 0) >= 2) then
+            state_hash.saved_at = pos_hash.Now();
+            Save();
+        end
+    end
 end);
 
 -- Where far-away party and alliance members are (answer to the map's request).

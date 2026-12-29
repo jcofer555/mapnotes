@@ -50,8 +50,8 @@ In the map window:
 | --- | --- |
 | Click a pin | Show or hide that note's text |
 | Hover a pin | Show the note's text as a tooltip |
-| Drag a pin | Move the note |
-| Right-click a pin | Menu: **Edit note**, **Show/Hide text**, **Draw line to here** / **Clear line** or **Remove note** |
+| Drag a pin | Move the note (your own notes only) |
+| Right-click a pin | Menu: **Edit note**, **Show/Hide text**, **Draw line to here** / **Clear line** or **Remove note**. Pins of a recorded path also have **Delete whole path** |
 | Click a note's text | Edit the note |
 | Double-click an empty spot on the map | Add a note there |
 | **Add note** button | Add a note near the middle of the map |
@@ -59,7 +59,7 @@ In the map window:
 | **Show all notes** / **Hide all notes** | Show or hide the text of every note in the zone. Recorded paths are left alone |
 | **Path notes** | Shows only in zones with paths you saved with Record path. Shows or hides those paths' notes (start pins and marks) in this zone. Their dots are under **Recorded paths** in the map's options |
 | Zone dropdown | Switch to any zone that has a map or notes. Type in the search box to filter the list |
-| Notes dropdown | Jump to a note. It switches to the note's floor, highlights it and shows its text |
+| Notes dropdown | Jump to a note. It switches to the note's floor, scrolls to it, highlights it and shows its text |
 | Arrow buttons | Flip between floors in zones with more than one map |
 | Drag the window's edge or corner | With **Window fits map** on (the default), make the map bigger or smaller; the window snaps snugly around it when you let go. With it off, resize the window and the map keeps its size |
 | **Map size** slider, or the **mouse wheel** over the map | Set how big the map is, from 25% to 400% (100% is 512 pixels). The wheel keeps the spot under the mouse in place. A map bigger than the screen scrolls |
@@ -69,7 +69,7 @@ In the map window:
 | Typing in the game's chat line | Map Notes windows step aside so the chat shows, and come back when you finish typing (`/mn typing` turns this off) |
 | **100%** | Put the map back to its normal size |
 | **Escape** | Each press closes one window: the note editor first, then the map, the search window, the party list and the NM timers. |
-| Checkboxes under the map buttons | Each kind of pin or dot has a colored checkbox. The pin kinds (**Your notes**, each wiki set such as **EXP camps**, **Coffer spots** or **Clamming points**, and **Recorded paths** with their trail, dots and pins) are shown or hidden **per map**: untick one and it hides on that zone's map only, on both the full map and the minimap. The notes manager (`/mn`) sets them for all maps at once. The dots (**Enemies**, **NPCs**, **Players**, **Party**, **Alliance**) and **Grid above me** apply everywhere |
+| Checkboxes under the map buttons | Each kind of pin or dot has a colored checkbox. The pin kinds (**Your notes**, each wiki set such as **EXP camps**, **Coffer spots** or **Clamming points**, and **Recorded paths** for the dots of paths you recorded) are shown or hidden **per zone**: untick one and it hides on that zone's map only. The notes manager (`/mn`) sets them for all zones at once. The dots (**Enemies**, **NPCs**, **Players**, **Party**, **Alliance**), **Line to target** and **Grid above me** apply in every zone. The minimap has its own set of these in its **Dots** menu |
 | **Style** next to Grid above me | Pick the grid square's text color, text size, height above your arrow, a dark edge around the letters and a dark box behind it. **Reset** puts it back to gold, size 14 |
 
 ### Xbox controller on the full map
@@ -96,7 +96,7 @@ A small map that can stay open all the time. It's on by default and shows the zo
 | **Lock** button (padlock, next to **Dots**) | Locked (closed padlock, the default): the minimap keeps the size you set and its edges can't be dragged. Click it to unlock (open padlock), drag an edge or corner to resize, then click it again to lock |
 | Hover / click a pin | Show the note's text / open that note on the full map |
 | **Ping** button | Flash where your party and alliance are for a few seconds (only members whose dots are turned on in the minimap's Dots menu) |
-| **Dots** button | Choose what shows: enemies, NPCs, players, party, alliance, recorded paths, the wiki sets, and your grid square above your arrow |
+| **Dots** button | Choose what shows: enemies, NPCs, players, party, alliance, recorded paths, your notes, the wiki sets, the line to your target, and your grid square above your arrow. **Notes manager** is at the bottom |
 | **x** button | Turn the minimap off. `/mn mini` turns it back on |
 
 The zone name and your grid square (like `J-6`) sit on their own line under the buttons and shrink to fit however narrow the minimap is. The minimap hides itself where there is no map: inside your Mog House, in cloisters and other small areas with no map picture. It comes back when you leave.
@@ -153,7 +153,7 @@ Type `/mn nm` (or press **NM timers** in the map window) to open the NM Timers w
 - The map window shows a line with the timers running in the zone you're looking at.
 - Show **This zone**, **Tracked** (NMs with a ToD or watched) or **All NMs**, and search by NM, placeholder or zone name.
 
-Times are saved for all your characters in `HorizonXI\Game\config\addons\mapnotes\nm_times.lua`, using your PC's clock. Only kills near you (or ones you enter) are known. Respawn times come from the HorizonXI wiki; where the wiki has none, LandSandBoat's values are used and the tooltip says so. Entity and placeholder ids come from LandSandBoat's zone data.
+Times are saved for all your characters in `HorizonXI\Game\config\addons\mapnotes\nm_times.lua`, using your PC's clock. With two characters logged in at the same time, each picks up the other's times within a few seconds. Only kills near you (or ones you enter) are known. Respawn times come from the HorizonXI wiki; where the wiki has none, LandSandBoat's values are used and the tooltip says so. Entity and placeholder ids come from LandSandBoat's zone data.
 
 ## Recording a path
 
@@ -167,7 +167,7 @@ Click **Record path** (in the map window or the manager) or type `/mn rec` to re
 - If you change zones, the part in the old zone is saved and recording goes on in the new zone as "(part 2)" and so on.
 - Click **Save note** when you're done. The note's pin sits at the start of the path with the name and details, the path stays on the map as a trail of dots, and each mark becomes its own pin. **Cancel** throws the recording away.
 - To delete a recorded path, right-click any of its pins and pick **Delete whole path**, or use **Delete whole path** in the note editor or **Delete path** in the notes manager. It asks once more, then removes the start pin, the dots and all the marks together.
-- Saved paths (trail, dots and pins) show or hide with the **Recorded paths** checkbox, like coffer spots or EXP camps. The checkbox under the map buttons or in the minimap's **Dots** menu sets just that zone's map; the one in the manager (or `/mn paths`) sets all maps. The path you're recording always shows.
+- A saved path's dots show or hide with the **Recorded paths** checkbox, and its pins (the start pin and marks) with **Path notes**. The checkboxes on the full map set just that zone's map, and the minimap's **Dots** menu has its own **Recorded paths**. The ones in the manager set all maps, and `/mn paths` turns both on or off on all maps. The path you're recording always shows.
 
 | Command | What it does |
 | --- | --- |
@@ -200,7 +200,8 @@ Type `/mn` to open the manager (or use **Manager** on the full map, or **Notes m
 - Turn **Show where I am on the map** on or off. It's on by default.
 - Turn **New notes are for this character only** on or off. It's off by default, so new notes and recorded paths are shared by all your characters (`/mn charonly`).
 - Set the default text size for notes.
-- Show or hide each kind of pin (your notes, recorded paths and each wiki set) on every map at once.
+- Set how visible your marker stays while you target something (**Me while targeting**), and whether **B** on an Xbox controller closes the full map.
+- Show or hide each kind of pin (your notes, path notes, recorded paths and each wiki set) on every map at once.
 - Pick a zone and see its notes in a list. Tick a note's checkbox to show it on the map, so you can show just some of them. Click a note's text to find it on the map, or use **Edit** and **Delete**. When a zone has more than 12 notes, the list scrolls in its own box so the manager doesn't grow too tall.
 
 Map Notes windows can't be dragged off the screen. If part of one goes past an edge, it slides back on screen.
@@ -211,7 +212,7 @@ Map Notes windows can't be dragged off the screen. If part of one goes past an e
 
 The note editor lets you:
 
-- Change the text (up to 512 characters, and it can span several lines).
+- Change the text (up to about 1,000 characters, and it can span several lines).
 - Choose whether the note is shown on the map.
 - Tick **Only this character** to keep the note for the character you're on. Untick it to share it with all your characters again. For a recorded path, this applies to the whole path and its marks.
 - Choose which floor the note is on, for zones with more than one map.
@@ -234,7 +235,7 @@ The note editor lets you:
 | `/mn autoopen` | Turn "use this map instead of the game map" on or off |
 | `/mn me` / `/mn party` / `/mn alliance` | Turn the marker for you, your party or your alliance on or off |
 | `/mn mobs` / `/mn npcs` / `/mn pcs` | Turn the dots for enemies, NPCs or other players on or off |
-| `/mn paths` | Show or hide recorded paths (their trail and pins) |
+| `/mn paths` | Show or hide recorded paths on all maps (their dots and pins) |
 | `/mn grid` | Show or hide your grid square above your arrow |
 | `/mn pad` | Turn LT / RT flipping the full map on an Xbox controller on or off |
 | `/mn clearmine` | Save your own notes and recorded paths to a backup file in the addon folder, then remove them (wiki notes stay) |
@@ -267,11 +268,11 @@ Files are named by zone ID:
 - `maps\<zone id>_1.jpg`, `_2.jpg` and so on for zones with several floors.
 - `maps\<zone name>.jpg` also works, for example `Lower Jeuno.jpg`.
 
-`.png`, `.bmp` and `.dds` work as well. To add or replace a map, drop a file with the right name into `maps\` and reopen the map window.
+`.png`, `.bmp` and `.dds` work as well. To add a map, drop a file with the right name into `maps\` and reopen the map window. If you replace a picture that was already there, type `/addon reload mapnotes` to see the new one.
 
 ## Saved data
 
-Shared notes are saved in `HorizonXI\Game\config\addons\mapnotes\shared_notes.lua`. Settings and notes marked "Only this character" are saved per character by Ashita, in a folder for each character under `HorizonXI\Game\config\addons\mapnotes\`. Each note keeps its text, its position on the map, its floor, whether it's shown, and its text size.
+Shared notes are saved in `HorizonXI\Game\config\addons\mapnotes\shared_notes.lua`. Settings and notes marked "Only this character" are saved per character by Ashita, in a folder for each character under `HorizonXI\Game\config\addons\mapnotes\`. Each note keeps its text, its position on the map, its floor, whether it's shown, its text size and its pin color. If the shared notes file is ever damaged and can't be read, mapnotes keeps a copy of it in the same folder (`shared_notes_damaged_<date>.lua`) before starting a new one.
 
 Notes saved by version 1.x, which sat on top of the game's map, are moved onto the new maps automatically the first time you load version 2. They go on floor 1, so check that dungeon notes landed on the right floor.
 
