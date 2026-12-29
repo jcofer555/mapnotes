@@ -84,7 +84,7 @@ Your own pins are red when the note is hidden and blue when it's shown. Wiki pin
 
 A small map that can stay open all the time. It's on by default and shows the zone you're in, centered on you, on the floor you're on. It follows you as you move and switches zones with you.
 
-![The minimap in Batallia Downs, centered on your position](images/minimap.png)
+![The minimap with the walking line to an EXP camp and enemies in red](images/minimap.png)
 
 | Control | What it does |
 | --- | --- |

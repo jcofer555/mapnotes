@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.78';
+addon.version   = '2.79';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -2764,10 +2764,40 @@ end
 ---------------------------------------------------------------------------
 local guides_data_hash = nil;
 
+-- Turns the wiki's own position code, {{Location|Zone|H-6|pos 2=H-7|map=Map 3}}, into plain
+-- words: Zone H-6/H-7, Map 3.
+function state_hash.share.PlainWiki(text_str)
+    return (text_str:gsub('{{%s*[Ll]ocation([^{}]*)}}', function(args_str)
+        local named_hash, plain_arr, pos_arr = { }, { }, { };
+        for part_str in args_str:gmatch('|([^|]*)') do
+            local key_str, value_str = part_str:match('^%s*([%a][%w ]-)%s*=%s*(.-)%s*$');
+            if (key_str ~= nil) then
+                named_hash[key_str:lower()] = value_str;
+            else
+                plain_arr[#plain_arr + 1] = part_str:match('^%s*(.-)%s*$');
+            end
+        end
+        if ((named_hash.text or '') ~= '') then return named_hash.text; end
+        local zone_str = named_hash.area or table.remove(plain_arr, 1) or '';
+        for _, pos_str in ipairs(plain_arr) do pos_arr[#pos_arr + 1] = pos_str; end
+        if (named_hash.pos ~= nil) then pos_arr[#pos_arr + 1] = named_hash.pos; end
+        for i = 2, 9 do pos_arr[#pos_arr + 1] = named_hash['pos ' .. i]; end
+        local out_str = zone_str;
+        if (#pos_arr > 0) then out_str = (out_str ~= '' and out_str .. ' ' or '') .. table.concat(pos_arr, '/'); end
+        if ((named_hash.map or '') ~= '') then out_str = out_str .. ', ' .. named_hash.map; end
+        return out_str;
+    end));
+end
+
 local function GetGuides()
     if (guides_data_hash == nil) then
         local ok_bool, result = pcall(dofile, addon.path .. 'guides.lua');
         guides_data_hash = (ok_bool and type(result) == 'table') and result or { };
+        for _, guide_hash in pairs(guides_data_hash) do
+            for _, item_hash in ipairs(type(guide_hash) == 'table' and guide_hash.notes or { }) do
+                if (type(item_hash.text) == 'string') then item_hash.text = state_hash.share.PlainWiki(item_hash.text); end
+            end
+        end
     end
     return guides_data_hash;
 end
@@ -2840,6 +2870,20 @@ end
 
 -- Adds any set that was never added (or removed) before.
 local function AddNewGuides()
+    -- Wiki notes added before v2.79 still have the wiki's position code in their text.
+    local cleaned_bool = false;
+    for _, notes_hash in pairs(state_hash.zones) do
+        for _, note_hash in pairs(notes_hash) do
+            if (note_hash.guide ~= nil and type(note_hash.text) == 'string') then
+                local text_str = state_hash.share.PlainWiki(note_hash.text);
+                if (text_str ~= note_hash.text) then
+                    note_hash.text = text_str;
+                    cleaned_bool = true;
+                end
+            end
+        end
+    end
+    if (cleaned_bool) then Save(); end
     for _, key_str in ipairs(guide_order_arr) do
         local guide_hash = GetGuides()[key_str];
         if (guide_hash ~= nil) then
