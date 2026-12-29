@@ -1,6 +1,6 @@
 addon.name      = 'mapnotes';
 addon.author    = 'jcofer555';
-addon.version   = '2.76';
+addon.version   = '2.77';
 addon.desc      = 'Pinned, editable text notes on zone maps, plus NM and placeholder timers.';
 
 require 'common';
@@ -974,6 +974,44 @@ local pos_hash = {
 function pos_hash.ShiftDown()
     local ok_bool, down = pcall(function () return imgui.GetIO().KeyShift; end);
     return ok_bool and down == true;
+end
+
+-- Beastmaster is your main job (9; a subjob doesn't count).
+function pos_hash.IsBst()
+    local ok_bool, job_int = pcall(function () return AshitaCore:GetMemoryManager():GetPlayer():GetMainJob(); end);
+    return ok_bool and job_int == 9;
+end
+
+-- The Game map button (Beastmaster only): opens the game's own map with the game's /map
+-- command. Our maps step aside while it's open, and the minimap comes back once it's closed.
+-- gmap = { at, from = menu open before, seen = the map has opened, gone = closed since }.
+function pos_hash.OpenGameMap()
+    pos_hash.gmap = { at = pos_hash.Now(), from = GetMenuName(), seen = IsMapOpen() };
+    pos_hash.shut_at, pos_hash.shut_stage, pos_hash.shut_seen = nil, nil, nil;
+    state_hash.viewer_open_bool[1] = false;
+    state_hash.viewer_auto_bool = false;
+    if (not pos_hash.gmap.seen) then AshitaCore:GetChatManager():QueueCommand(1, '/map'); end
+end
+function pos_hash.GameMapTick()
+    local g = pos_hash.gmap;
+    if (g == nil) then return; end
+    local now_num, name_str = pos_hash.Now(), GetMenuName();
+    if (IsMapOpen()) then g.seen, g.gone = true, nil; return; end
+    if (not g.seen) then
+        if (now_num - g.at < 2) then return; end
+        if (menu_ptr_int ~= 0) then Log('The game\'s map did not open here.'); end
+    else
+        -- Widescan and the map's other lists are menus of their own: still in the map. It's
+        -- closed when no menu is left (or only the one from before), steadily for a moment.
+        if (name_str ~= '' and (name_str ~= g.from or g.from:find('map', 1, true))) then g.gone = nil; return; end
+        g.gone = g.gone or now_num;
+        if (now_num - g.gone < 0.3) then return; end
+    end
+    pos_hash.gmap = nil;
+    if (not config_hash.minimap_on) then
+        config_hash.minimap_on = true;
+        state_hash.dirty_bool = true;
+    end
 end
 
 -- Which map is being drawn ('full' or 'mini'): each has its own dot and pin choices.
@@ -4079,6 +4117,7 @@ local function DrawViewer()
     local picked_id_str = nil;     -- note picked from the dropdown
     local add_hash  = nil;     -- { mx, my } for a note added by double-click
     local to_mini_bool = false;  -- Mini button: close this and show the minimap
+    local to_game_bool = false;  -- Game map button: close this and open the game's map
 
     -- Resizable: drag any edge or corner. The size is saved for next time.
     imgui.SetNextWindowSize({ config_hash.viewer_w or viewer_width_int, config_hash.viewer_h or (viewer_width_int + 70) }, ImGuiCond_Appearing);
@@ -4108,6 +4147,11 @@ local function DrawViewer()
         if (imgui.Button('Mini##mapnotes_to_mini')) then to_mini_bool = true; end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Shrink to the minimap. It stays open and follows you;\nits Full button brings this map back.'); end
         imgui.SameLine();
+        if (pos_hash.IsBst()) then
+            if (imgui.Button('Game map##mapnotes_to_game')) then to_game_bool = true; end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Open the game\'s own map (Widescan is under Markers there).\nThe minimap shows when you close it.'); end
+            imgui.SameLine();
+        end
         -- Switch zones, or jump to one of this zone's notes.
         new_zone_str = DrawViewerZonePicker(zone_str);
         imgui.SameLine();
@@ -4564,6 +4608,7 @@ local function DrawViewer()
     imgui.End();
 
     if (not imgui.IsMouseDown(0)) then state_hash.drag_key_str = nil; end
+    if (to_game_bool) then pos_hash.OpenGameMap(); return; end
     if (to_mini_bool) then
         state_hash.viewer_open_bool[1] = false;
         state_hash.viewer_auto_bool = false;
@@ -4591,13 +4636,14 @@ end
 -- It hides while the full map is open. Shift + drag moves it; unlocked, drag an edge to resize;
 -- the mouse wheel or - / + change how far in it looks. Double-click the map for the full map.
 local function DrawMinimap()
-    if (not config_hash.minimap_on or state_hash.viewer_open_bool[1]) then return; end
+    if (not config_hash.minimap_on or state_hash.viewer_open_bool[1] or pos_hash.gmap ~= nil) then return; end
     local zone_str = GetZone();
     if (zone_str == nil) then return; end
     -- No map here (Mog House, cloisters, other small rooms): no minimap either.
     if (pos_hash.in_mog_bool or #FindMapFiles(zone_str) == 0) then return; end
 
     local full_bool, close_bool, open_id_str = false, false, nil;
+    local game_bool = false;    -- Game map button
     local zoom_num = Clamp(config_hash.minimap_zoom or 150, minimap_zoom_min, minimap_zoom_max);
 
     -- Locked (the default): the size you set is kept every frame and the edges can't be dragged.
@@ -4714,6 +4760,11 @@ local function DrawMinimap()
         if (imgui.SmallButton('x##mapnotes_mini_close')) then close_bool = true; end
         if (imgui.IsItemHovered()) then imgui.SetTooltip('Turn the minimap off. /mn mini turns it back on.'); end
 
+        if (pos_hash.IsBst()) then
+            if (imgui.SmallButton('Game map##mapnotes_mini_game')) then game_bool = true; end
+            if (imgui.IsItemHovered()) then imgui.SetTooltip('Open the game\'s own map (Widescan is under Markers there).\nThe minimap comes back when you close it.'); end
+            imgui.SameLine(0, 5);
+        end
         -- Zone name and grid square on their own line, shrunk to always fit the width.
         local grid_str = my_mx ~= nil and GridName(my_mx, my_my) or '?';
         if (#files_arr > 1) then grid_str = grid_str .. ' map ' .. floor_int; end
@@ -4809,7 +4860,9 @@ local function DrawMinimap()
         config_hash.minimap_zoom = zoom_num;
         state_hash.dirty_bool = true;
     end
-    if (close_bool) then
+    if (game_bool) then
+        pos_hash.OpenGameMap();
+    elseif (close_bool) then
         config_hash.minimap_on = false;
         state_hash.dirty_bool = true;
         Log('Minimap off. /mn mini turns it back on.');
@@ -5258,12 +5311,8 @@ local function DrawManager()
     imgui.End();
 end
 
--- Beastmaster as the main job (9; a subjob doesn't count) with the option on: the game's own
+-- Beastmaster as the main job with the option on: the game's own
 -- map is left alone when it opens, so its Widescan can be used. mapnotes does no scanning.
-function pos_hash.IsBst()
-    local ok_bool, job_int = pcall(function () return AshitaCore:GetMemoryManager():GetPlayer():GetMainJob(); end);
-    return ok_bool and job_int == 9;
-end
 function pos_hash.KeepGameMap()
     return config_hash.bst_game_map ~= false and pos_hash.IsBst();
 end
@@ -5273,7 +5322,8 @@ end
 local function FollowGameMap()
     if (menu_ptr_int == 0) then return; end
     local open_bool = IsMapOpen();
-    if (config_hash.auto_open and open_bool and not state_hash.map_was_open_bool and not pos_hash.KeepGameMap()) then
+    if (config_hash.auto_open and open_bool and not state_hash.map_was_open_bool
+        and pos_hash.gmap == nil and not pos_hash.KeepGameMap()) then
         if (not state_hash.viewer_open_bool[1]) then
             local zone_str = GetZone();
             if (zone_str ~= nil) then
@@ -5361,7 +5411,8 @@ ashita.events.register('command', 'mapnotes_command_cb', function (e)
     local args_arr = e.command:args();
 
     -- The game's /map command opens this map instead (turn off with /mn autoopen).
-    if (config_hash.auto_open and #args_arr == 1 and args_arr[1]:lower() == '/map') then
+    -- While the Game map button is at work, /map is the game's.
+    if (config_hash.auto_open and pos_hash.gmap == nil and #args_arr == 1 and args_arr[1]:lower() == '/map') then
         e.blocked = true;
         local zone_str = GetZone();
         if (state_hash.viewer_open_bool[1] and state_hash.viewer_zone_str == zone_str) then
@@ -5680,6 +5731,7 @@ ashita.events.register('d3d_present', 'mapnotes_present_cb', function ()
     state_hash.combo_was_open_bool = state_hash.combo_open_bool;
     state_hash.combo_open_bool = false;
     FollowGameMap();
+    pos_hash.GameMapTick();
     -- While you type in the game's chat line, Map Notes windows step aside so the chat shows.
     local typing_bool = config_hash.hide_typing and ChatInputOpen();
     state_hash.typing_bool = typing_bool;

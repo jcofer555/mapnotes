@@ -90,6 +90,7 @@ A small map that can stay open all the time. It's on by default and shows the zo
 | --- | --- |
 | **Full** button (or double-click the minimap) | Switch to the full map window. The minimap hides while the full map is open |
 | **Mini** button in the full map | Close the full map and go back to the minimap |
+| **Game map** button (minimap and full map) | Only while your main job is Beastmaster. Opens the game's own map, where Widescan is under Markers. mapnotes' maps step aside while it's open, and the minimap comes back when you close it |
 | **-** / **+**, or the **mouse wheel** over the minimap | See more of the map, or look closer |
 | **Shift** + drag the minimap | Move it, the same way infoexporter's Bags window moves: hold Shift and drag it anywhere (once a drag has started you can let go of Shift). It snaps to other windows and the screen edges as you drag. Without Shift it stays pinned to its spot, so it can't be moved by accident, and the new spot is saved when you let go of the mouse. Its spot, size and zoom are remembered for each character separately, so every character can keep its minimap in a different place |
 | **Lock** button (padlock, next to **Dots**) | Locked (closed padlock, the default): the minimap keeps the size you set and its edges can't be dragged. Click it to unlock (open padlock), drag an edge or corner to resize, then click it again to lock |
