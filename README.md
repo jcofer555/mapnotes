@@ -17,7 +17,7 @@ Each note is a pin on the zone's map. A note's text stays hidden until you click
 - **Party locations**, with a ping that makes your party easy to spot.
 - **Xbox controller** support on the full map.
 
-![The full map of Valkurm Dunes with EXP camp pins, your position and an open camp note](images/full-map.png)
+![The full map of Batallia Downs with EXP camp pins and your position](images/full-map.png)
 
 ## Installation
 
@@ -84,7 +84,7 @@ Your own pins are red when the note is hidden and blue when it's shown. Wiki pin
 
 A small map that can stay open all the time. It's on by default and shows the zone you're in, centered on you, on the floor you're on. It follows you as you move and switches zones with you.
 
-![The minimap with the walking line to a camp, enemies in red and EXP camps in green](images/minimap.png)
+![The minimap in Batallia Downs, centered on your position](images/minimap.png)
 
 | Control | What it does |
 | --- | --- |
